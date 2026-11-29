@@ -149,6 +149,14 @@ export async function runLive(plan: LivePlan, net: { inner: typeof fetch; connec
   const provider = net.connect(m.fetch);
   const say = hooks.say ?? (() => undefined);
   const out: LiveResult = { cases: [], notRun: [], budget, requestsSent: 0, text: '' };
+  // The report and the spending so far are kept after every case, not only at the end: a run that is interrupted
+  // leaves its record up to the last case finished.
+  const keep = () => {
+    out.requestsSent = m.sent;
+    out.text = withoutKeys(liveReportText(plan, out));
+    hooks.write?.('report.md', out.text);
+    hooks.write?.('spending.json', withoutKeys(JSON.stringify({ limitUsd: budget.limitUsd, setAside: plan.reserve, knownUsd: budget.knownUsd, unknownRequests: budget.unknownRequests, unknownAtMostUsd: budget.unknownAtMostUsd, atMostUsd: budget.committedUsd, requests: budget.entries, notSent: budget.refusals }, null, 1)));
+  };
   setAIProvider(provider);
   // While a run lasts, the only way out to the network is the meter: anything else that reaches for it is stopped.
   const open = globalThis.fetch;
@@ -157,7 +165,7 @@ export async function runLive(plan: LivePlan, net: { inner: typeof fetch; connec
     for (const id of plan.caseIds) {
       const c: EvalCase = caseById(id);
       if (budget.refusals.length) {
-        out.notRun.push({ id, why: m.tripped ? 'The run had stopped: a figure it rested on had turned out wrong.' : 'The run had stopped at the spending limit.' });
+        out.notRun.push({ id, why: m.tripped ? `The run had stopped. ${m.tripped}` : 'The run had stopped at the spending limit.' });
         continue;
       }
       say(`${c.number}. ${c.title}`);
@@ -205,6 +213,7 @@ export async function runLive(plan: LivePlan, net: { inner: typeof fetch; connec
         // Not one request of the case was sent: there is no game to judge.
         out.cases.push({ id, report: null, requests: made, stopped });
         out.notRun.push({ id, why: stopped });
+        keep();
         continue;
       }
       const retries = diagnostics.reduce((n, d) => n + d.exchanges.filter((x) => 'error' in x.answer).length, 0);
@@ -222,15 +231,14 @@ export async function runLive(plan: LivePlan, net: { inner: typeof fetch; connec
           }),
         ),
       );
+      keep();
     }
   } finally {
     globalThis.fetch = open;
     setAIProvider(null);
     await m.idle();
   }
-  out.requestsSent = m.sent;
-  out.text = withoutKeys(liveReportText(plan, out));
-  hooks.write?.('report.md', out.text);
+  keep();
   return out;
 }
 

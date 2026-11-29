@@ -4959,3 +4959,63 @@ hand-over to another model; on the user's own computer. On that computer:
 
 What is left for the user to decide: whether the first run sets aside the hard figure (proposed: at most about
 $23.38 really spent, six to nine cases) or the estimate (about $29.86, not guaranteed); and to say go.
+
+## 37. Before the first live run: requests in flight confirmed, a check before the run, and the instructions (no request made to any model)
+
+The review of §36 accepted the figure set aside ($11.62 for a request to Claude Opus 5.5, by the service's own
+limits; the estimate by contents is not to control spending) and asked for two things before a run: a
+confirmation about requests in flight, and the setup of a workspace of its own at the provider, with exact
+steps. Both are done; the steps are a file of their own, **`docs/evaluation/first-live-run.md`**, to be followed
+on the day. Nothing has been sent to a model, and the run waits for approval.
+
+### 37.1 Requests in flight
+
+Asked: does the runner send one request at a time, or set aside the most every concurrent request can cost
+before any is sent? Both hold.
+
+- *By the flow, one at a time.* The quick model's lines are waited for before the build is asked; every
+  further round is asked after the one before; the runner waits for each answer to be read to its end, and runs
+  cases one after another. The one overlap: the quick model's lines are given up after 25 seconds, and if the
+  service is still writing them the request's figure ($1.10) stays set aside, then counts as unknown, while the
+  build is asked.
+- *By the meter, whatever the flow does.* The figure is set aside in the same step that decides whether the
+  request may leave: nothing can be let through between the two. *Tested:* five requests started at the same
+  instant under a limit that covers two: two reach the network, three never do, and what is set aside never
+  passes the limit. And a request given up by us while it is being answered counts at its figure (the
+  provider: "that request is still charged").
+
+A consequence worth knowing before the run: every quick-model request given up counts $1.10 against the limit
+though it will have cost a fraction of a cent. That is the strict rule doing what it says.
+
+### 37.2 Added to the runner
+
+| | What | Why |
+| --- | --- | --- |
+| A check before the run (`--preflight`, and at the start of every run) | The service is asked what it says of each model the run uses. No model is run. The run does not start unless the key is accepted, the key's workspace may use the models, and the service names no more than 1,000,000 tokens taken in | The figure set aside rests on that limit. It is now read from the service itself on the day, not only from its documentation. And a wrong key or workspace shows before anything is asked |
+| The provider's own limit recognised | When the service answers that a spend limit set at the provider has been reached, the run stops and says whose limit it was | Without it the run would have gone on asking, each request turned away |
+| The record kept after every case | `report.md` and `spending.json` are written after each case, not only at the end | A run interrupted by hand, or by the machine, leaves its spending on record |
+| The rehearsal makes the same check | The stand-in answers the question about a model too | So the rehearsal is the whole command |
+
+Anthropic's pages do not say in words that the question about a model is free. It runs no model and has no
+price on the price list. It is said in the instructions.
+
+### 37.3 The workspace
+
+The steps are in the instructions file, with the checks to make after each. From the provider's pages
+(read 2026-11-29): only an organization's admins can make a workspace; a workspace's monthly spend limit is set
+on the spend-limits page under "Workspace limits"; a key can be scoped to one workspace when it is made, and
+given an expiry (a day is proposed, so the key ends by itself); when the limit is reached "requests return HTTP
+400 ... `You have reached your specified workspace API usage limits`"; and the Default Workspace is not to be
+used, because a limit on it "might not count or stop some usage in that workspace". Not stated there, and so
+not assumed: the smallest limit, whether a workspace's limit runs by the calendar month, and how promptly it
+acts. The steps for setting the limit came from a summary of a long page, not its own words; the names of the
+buttons may differ slightly from what the Console shows.
+
+### 37.4 Suites
+
+`live/live.test.ts`: 34 tests (were 27): requests started at once; a request given up; the provider's limit
+reached; the check before a run (accepted; more than the limit rests on, or not said; a key not accepted, a
+model not usable, a service not reached; the key in none of it); the record kept after every case. Unit tests
+1,393 passed (7 new); the same-answers harness holds 520 recorded plays (the live runner's own tests
+changed, so theirs were recorded again; every other test's is as it was); browser tests 1,111 checks. The
+rehearsal of all nine cases was run here from the command, as the instructions describe.

@@ -242,6 +242,8 @@ export interface MeterOptions {
 }
 
 const MESSAGES = /\/v1\/messages(\?|$)/;
+/** How the service answers when a spending limit set at the provider has been reached, or the credit has run out. */
+const PROVIDER_LIMIT = /You have reached your specified (workspace )?API usage limits|enforced_spend_limit_reached|credit balance is too low/i;
 
 /** A `fetch` that spends only within the budget. */
 export function meter(budget: Budget, inner: typeof fetch, options: MeterOptions): Meter {
@@ -280,6 +282,21 @@ export function meter(budget: Budget, inner: typeof fetch, options: MeterOptions
     if (!res.ok) {
       // Turned away by the service (an error status). Its billing page: "Failed requests aren't charged."
       budget.settle(held, 0, `the service answered ${res.status}: a request that fails is not charged`);
+      // The provider's own spending limit (the workspace's, the organization's, or the credit run out) answers so.
+      // Nothing more will be answered until it is lifted: the run stops, and says whose limit it was.
+      const said = await res
+        .clone()
+        .text()
+        .catch(() => '');
+      if (PROVIDER_LIMIT.test(said)) {
+        let message = said;
+        try {
+          message = (JSON.parse(said) as { error?: { message?: string } }).error?.message ?? said;
+        } catch {
+          // (Not the service's usual form: said as it came.)
+        }
+        tripped ??= `Stopped: the provider's own spending limit has been reached (the service answered ${res.status}: "${message.slice(0, 200)}"). Nothing more is sent.`;
+      }
       return res;
     }
     const streamed = (res.headers.get('content-type') ?? '').includes('text/event-stream');

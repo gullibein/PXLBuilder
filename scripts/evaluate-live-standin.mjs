@@ -19,6 +19,13 @@ export async function startStandIn() {
         // (Answered as not found, below.)
       }
       seen.push({ method: req.method, url: req.url, model: b.model, bytes: Buffer.byteLength(body) });
+      // What the service says of a model (the check before a run).
+      const about = req.method === 'GET' ? /^\/v1\/models\/([\w.-]+)$/.exec(req.url ?? '') : null;
+      if (about) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ type: 'model', id: about[1], display_name: about[1], created_at: '2026-01-01T00:00:00Z', max_input_tokens: 1_000_000, max_tokens: 128_000 }));
+        return;
+      }
       if (req.method !== 'POST' || !/\/v1\/messages(\?|$)/.test(req.url ?? '')) {
         res.writeHead(404, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ type: 'error', error: { type: 'not_found_error', message: 'The stand-in answers only requests for an answer.' } }));

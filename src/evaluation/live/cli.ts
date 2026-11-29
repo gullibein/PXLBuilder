@@ -6,7 +6,10 @@
  *   node scripts/evaluate-live.mjs --cases=all --limit=60       the plan for all nineteen under another limit
  *   node scripts/evaluate-live.mjs --rehearse                   the whole run against a stand-in on this machine:
  *                                                               no model asked, no key needed, nothing spent
- *   node scripts/evaluate-live.mjs --limit=35 --go              the run (ANTHROPIC_API_KEY must be set)
+ *   node scripts/evaluate-live.mjs --preflight                  the check before a run, and no more: is the key accepted,
+ *                                                               may it use the models, does the service name the limits
+ *                                                               the spending limit rests on. No request for an answer.
+ *   node scripts/evaluate-live.mjs --limit=35 --go              the run (ANTHROPIC_API_KEY must be set); the same check first
  *   … --with-fallback                                           let another model answer after a refusal, as the app does
  *   … --reserve=contents                                        set aside the estimate by a request's contents, not the
  *                                                               most the service's limits allow (not a guarantee)
@@ -20,7 +23,8 @@ import { isClaudeModel } from '../../core/ai/claude';
 import { componentRegistry } from '../../core/components/builtin';
 import { withoutKeys } from '../../editor/ai/diagnostics';
 import { CASES } from '../cases';
-import { liveClaude, realFetch, SERVICE } from './provider';
+import { preflight } from './preflight';
+import { liveClaude, QUICK, realFetch, SERVICE } from './provider';
 import { planText, runLive, type LivePlan } from './run';
 
 const arg = (argv: string[], name: string): string | undefined => argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -47,14 +51,16 @@ export async function main(argv: string[], env: Record<string, string | undefine
   // A rehearsal: the same run, asked of a stand-in on this machine (scripts/evaluate-live.mjs starts it).
   const rehearsal = argv.includes('--rehearse');
   const go = argv.includes('--go') || rehearsal;
+  // The check before a run, by itself: nothing that costs is sent.
+  const checkOnly = argv.includes('--preflight') && !go;
   const plan: LivePlan = { caseIds, model, limitUsd: limit > 0 ? limit : 35, maxRequests: Number(arg(argv, 'max-requests') ?? 60), requestMinutes: 25, fallback: argv.includes('--with-fallback'), reserve: reserve === 'contents' ? 'contents' : 'limits' };
   say(planText(plan));
   say('');
-  if (!go) {
+  if (!go && !checkOnly) {
     say(`Nothing was sent.${limit > 0 ? '' : ' (No --limit was given: the plan above is shown for $35.)'} To run it: the same command with --limit=<dollars> --go, and ANTHROPIC_API_KEY set in the environment.`);
     return 0;
   }
-  if (!(limit > 0) && !rehearsal) {
+  if (!(limit > 0) && !rehearsal && !checkOnly) {
     say('Not started: a run needs --limit=<dollars>.');
     return 2;
   }
@@ -76,12 +82,22 @@ export async function main(argv: string[], env: Record<string, string | undefine
   }
   // (Refuses inside the test runner.)
   const inner = realFetch();
+  // Before anything that costs: what the service itself says of the models.
+  say('The check before the run (a question about each model; no model is run for it):');
+  const checked = await preflight({ apiKey, inner, models: [model, QUICK], ...(standIn !== null ? { baseURL: standIn } : {}) });
+  for (const line of checked.lines) say(`  ${withoutKeys(line)}`);
+  if (!checked.ok) {
+    say('Not started: no request for an answer was sent, and nothing was spent.');
+    return 2;
+  }
+  if (checkOnly) {
+    say('The check only: no request for an answer was sent, and nothing was spent. To run: the same command with --limit=<dollars> --go.');
+    return 0;
+  }
   const dir = join('docs', 'evaluation', 'runs', `${standIn !== null ? 'rehearsal-' : ''}${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}-${model}`);
   mkdirSync(dir, { recursive: true });
   say(`Started. Kept in ${dir}.`);
   const result = await runLive(plan, { inner, connect: (metered) => liveClaude({ apiKey, fetch: metered, model, fallback: plan.fallback, ...(standIn !== null ? { baseURL: standIn } : {}) }) }, componentRegistry, { write: (name, text) => writeFileSync(join(dir, name), name === 'report.md' && standIn !== null ? `> A REHEARSAL, not a run. No model was asked: a stand-in on this machine answered every request the same way, with\n> made-up counts of what was used. Nothing was spent, and the games below were not built by a model.\n\n${text}` : text), say });
-  // (Searched for a key like everything else the run writes; none is ever in it.)
-  writeFileSync(join(dir, 'spending.json'), withoutKeys(JSON.stringify({ limitUsd: result.budget.limitUsd, setAside: plan.reserve, knownUsd: result.budget.knownUsd, unknownRequests: result.budget.unknownRequests, unknownAtMostUsd: result.budget.unknownAtMostUsd, requests: result.budget.entries, notSent: result.budget.refusals }, null, 1)));
   say('');
   say(`Done: ${result.cases.filter((c) => c.report).length} case${result.cases.filter((c) => c.report).length === 1 ? '' : 's'} judged, ${result.notRun.length} not run. ${result.budget.line()}. The report: ${join(dir, 'report.md')}`);
   return 0;

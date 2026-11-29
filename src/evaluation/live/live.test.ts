@@ -13,6 +13,7 @@ import { setAIProvider } from '../../editor/ai/runPrompt';
 import { holdsAKey, readRecording } from '../replay';
 import { Budget } from './budget';
 import { ALLOWANCE_TOKENS, BudgetRefused, costOf, maxCostOf, meter, PICTURE_TOKENS, WINDOW_TOKENS } from './meter';
+import { preflight } from './preflight';
 import { liveClaude, realFetch } from './provider';
 import { planText, runLive, type LivePlan } from './run';
 
@@ -294,6 +295,22 @@ describe('the real client, asking through the meter, on a network that answers f
     expect(budget.entries).toEqual([expect.objectContaining({ usd: 0, note: 'the service answered 529: a request that fails is not charged' })]);
   });
 
+  it('the provider\'s own spending limit reached (the workspace\'s, set beside the runner\'s): the request is not charged, and nothing more is sent', async () => {
+    const budget = new Budget(50);
+    const net = network(() => new Response(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'You have reached your specified workspace API usage limits. You will regain access on 2026-12-01 at 00:00 UTC.' } }), { status: 400, headers: { 'content-type': 'application/json' } }));
+    const { m, ai } = quick(budget, net);
+    await expect(ai.thinkAloud!('x')).rejects.toThrow();
+    await m.idle();
+    expect(budget.entries).toEqual([expect.objectContaining({ usd: 0 })]);
+    expect(m.tripped).toBe('Stopped: the provider\'s own spending limit has been reached (the service answered 400: "You have reached your specified workspace API usage limits. You will regain access on 2026-12-01 at 00:00 UTC."). Nothing more is sent.');
+    await expect(ai.thinkAloud!('y')).rejects.toThrow();
+    expect(net.calls).toHaveLength(1);
+    // Any other answer of 400 (a reply format the model does not take, say) is not that, and the flow goes on.
+    const other = quick(new Budget(50), network(() => new Response(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'output_config.format: schema too complex' } }), { status: 400, headers: { 'content-type': 'application/json' } })));
+    await expect(other.ai.thinkAloud!('x')).rejects.toThrow();
+    expect(other.m.tripped).toBeNull();
+  });
+
   it('the run has a most requests it may send, and past it nothing leaves', async () => {
     const budget = new Budget(50);
     const net = network(() => streamed('ok', { in: 10, out: 1 }));
@@ -395,6 +412,54 @@ describe('the real client, asking through the meter, on a network that answers f
     }
   });
 
+  it('many requests started at the same moment: each is set aside for before it leaves, so only as many leave as the limit covers at their most, and the rest never reach the network', async () => {
+    // Five requests to the quick model in one go, each up to $1.10 by the service's limits; $2.50 covers two.
+    const budget = new Budget(2.5);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let most = 0;
+    const net = network(async () => {
+      most = Math.max(most, budget.committedUsd);
+      await gate;
+      return streamed('ok', { in: 100, out: 10 });
+    });
+    const { m, ai } = quick(budget, net);
+    const all = Promise.allSettled([1, 2, 3, 4, 5].map((n) => ai.thinkAloud!(`request ${n}`)));
+    await new Promise((r) => setTimeout(r, 30));
+    // While all five are "in the air": two reached the network, three were refused, and what is set aside is within the limit.
+    expect(net.calls).toHaveLength(2);
+    expect(budget.refusals).toHaveLength(3);
+    expect(budget.reservedUsd).toBeCloseTo(2 * 1.10165, 5);
+    expect(budget.committedUsd).toBeLessThanOrEqual(2.5);
+    for (const r of budget.refusals) expect(r.why).toMatch(/set aside for 2 requests in flight/);
+    release();
+    const settled = await all;
+    await m.idle();
+    expect(settled.map((x) => x.status)).toEqual(['fulfilled', 'fulfilled', 'rejected', 'rejected', 'rejected']);
+    expect(net.calls).toHaveLength(2);
+    expect(most).toBeLessThanOrEqual(2.5);
+    expect(budget.committedUsd).toBeLessThan(0.001);
+  });
+
+  it('a request given up by us while the service is answering is still charged by the service: it counts at what was set aside for it', async () => {
+    const budget = new Budget(50);
+    const net = network((_n, _body) => new Promise<Response>(() => undefined));
+    const inner = ((input: unknown, init?: RequestInit) => Promise.race([net.inner(input as string, init), new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('This operation was aborted', 'AbortError'))))])) as typeof fetch;
+    const m = meter(budget, inner, { maxRequests: 10, label: () => 'test' });
+    const ai = liveClaude({ apiKey: KEY, fetch: m.fetch, model: 'claude-opus-5-5' });
+    const stop = new AbortController();
+    const asked = ai.thinkAloud!('x', stop.signal);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(budget.reservedUsd).toBeGreaterThan(1.1);
+    stop.abort();
+    await expect(asked).rejects.toThrow();
+    await m.idle();
+    expect(budget.entries).toHaveLength(1);
+    expect(budget.entries[0]).toMatchObject({ usd: null });
+    expect(budget.unknownAtMostUsd).toBeCloseTo(1.10165, 5);
+    expect(budget.reservedUsd).toBe(0);
+  });
+
   it('the real network cannot be opened from inside the test runner', () => {
     expect(() => realFetch()).toThrow(/makes no request from inside the test runner/);
   });
@@ -403,6 +468,64 @@ describe('the real client, asking through the meter, on a network that answers f
     const tests = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((f) => (f.isDirectory() ? tests(`${dir}/${f.name}`) : /\.test\.tsx?$/.test(f.name) ? [`${dir}/${f.name}`] : []));
     const naming = tests('src').filter((f) => /live\/cli|evaluate-live/.test(readFileSync(f, 'utf8').replace(/naming = tests[^\n]*\n/, '')));
     expect(naming).toEqual([]);
+  });
+});
+
+describe('the check before a run: what the service itself says of the models, with no model run', () => {
+  const says = (about: (id: string) => Response) => {
+    const calls: { url: string; method: string; key: string | null }[] = [];
+    const inner = (async (input: unknown, init?: RequestInit) => {
+      calls.push({ url: String(input), method: init?.method ?? 'GET', key: new Headers(init?.headers).get('x-api-key') });
+      return about(String(input).split('/').pop()!);
+    }) as typeof fetch;
+    return { inner, calls };
+  };
+  const model = (id: string, takes: number | null, writes = 128_000) => new Response(JSON.stringify({ type: 'model', id, display_name: id, created_at: '2026-01-01T00:00:00Z', max_input_tokens: takes, max_tokens: writes }), { status: 200, headers: { 'content-type': 'application/json' } });
+  const error = (status: number, type: string) => new Response(JSON.stringify({ type: 'error', error: { type, message: 'no' } }), { status, headers: { 'content-type': 'application/json' } });
+
+  it('the key accepted, the models usable, and no more taken in than the limit was worked out on: the run may start', async () => {
+    const net = says((id) => model(id, 1_000_000));
+    const r = await preflight({ apiKey: KEY, inner: net.inner, models: ['claude-opus-5-5', 'claude-haiku-5-5', 'claude-opus-5-5'] });
+    expect(r.ok).toBe(true);
+    expect(r.lines).toEqual([
+      'Claude Opus 5.5: the key is accepted and may use it. The service says it takes in at most 1,000,000 tokens and writes at most 128,000: no more than the spending limit was worked out on (1,000,000).',
+      'Claude Haiku 5.5: the key is accepted and may use it. The service says it takes in at most 1,000,000 tokens and writes at most 128,000: no more than the spending limit was worked out on (1,000,000).',
+    ]);
+    // One question for each model, to the service's own address, by GET: nothing that asks a model for an answer.
+    expect(net.calls).toEqual([
+      { url: 'https://api.anthropic.com/v1/models/claude-opus-5-5', method: 'GET', key: KEY },
+      { url: 'https://api.anthropic.com/v1/models/claude-haiku-5-5', method: 'GET', key: KEY },
+    ]);
+    expect(r.asked).toBe(2);
+    expect(JSON.stringify(r)).not.toContain(KEY);
+  });
+
+  it('the service naming more than the limit was worked out on, or not saying: the limit would not be a ceiling, and the run does not start', async () => {
+    const more = await preflight({ apiKey: KEY, inner: says((id) => model(id, id === 'claude-opus-5-5' ? 2_000_000 : 1_000_000)).inner, models: ['claude-opus-5-5', 'claude-haiku-5-5'] });
+    expect(more.ok).toBe(false);
+    expect(more.lines[0]).toBe('Claude Opus 5.5: the service says it takes in up to 2,000,000 tokens. The spending limit was worked out on 1,000,000: it would not be a ceiling.');
+    const silent = await preflight({ apiKey: KEY, inner: says((id) => model(id, null)).inner, models: ['claude-opus-5-5'] });
+    expect(silent.ok).toBe(false);
+    expect(silent.lines[0]).toMatch(/the service did not say how many tokens the model takes in/);
+    // A model that takes less is within it.
+    expect((await preflight({ apiKey: KEY, inner: says((id) => model(id, 200_000)).inner, models: ['claude-opus-5-5'] })).ok).toBe(true);
+  });
+
+  it('a key not accepted, a model the key may not use, a service not reached: said, and the run does not start; the key is in none of it', async () => {
+    const refused = await preflight({ apiKey: KEY, inner: says(() => error(401, 'authentication_error')).inner, models: ['claude-opus-5-5'] });
+    expect(refused).toMatchObject({ ok: false, lines: ['Claude Opus 5.5: the service did not accept the key (401).'] });
+    const barred = await preflight({ apiKey: KEY, inner: says(() => error(404, 'not_found_error')).inner, models: ['claude-opus-5-5'] });
+    expect(barred.lines).toEqual(['Claude Opus 5.5: the key was accepted, but it may not use this model, or the service does not know it (404).']);
+    const down = await preflight({
+      apiKey: KEY,
+      inner: (() => {
+        throw new TypeError('fetch failed');
+      }) as unknown as typeof fetch,
+      models: ['claude-opus-5-5'],
+    });
+    expect(down.ok).toBe(false);
+    expect(down.lines[0]).toMatch(/the service could not be reached/);
+    for (const r of [refused, barred, down]) expect(JSON.stringify(r)).not.toContain(KEY);
   });
 });
 
@@ -487,7 +610,12 @@ describe('a whole run, on a connection that answers by hand', () => {
     expect(r.budget.unknownRequests).toBe(0);
     expect(report.spent).toMatchObject({ requests: 2, retries: 0, usd: Math.round(each * 2 * 1000) / 1000, tokensIn: 200_000, tokensOut: 18_000, model: 'claude-opus-5-5' });
     // The recording is a "Save with history" file: it reads as one, with both requests.
-    expect([...files.keys()]).toEqual(['edits.with-history.pxlproj.json', 'report.md']);
+    expect([...files.keys()]).toEqual(['edits.with-history.pxlproj.json', 'report.md', 'spending.json']);
+    // What was spent, request by request, as a file a program can read: both figures and what was charged.
+    const spending = JSON.parse(files.get('spending.json')!) as { limitUsd: number; setAside: string; knownUsd: number; atMostUsd: number; requests: { usd: number; maxUsd: number }[] };
+    expect(spending).toMatchObject({ limitUsd: 35, setAside: 'limits', unknownRequests: 0, notSent: [] });
+    expect(spending.requests.map((q) => q.maxUsd)).toEqual([11.616, 11.616]);
+    expect(spending.knownUsd).toBeCloseTo(each * 2, 6);
     expect(readRecording('edits', files.get('edits.with-history.pxlproj.json')!).requests.map((q) => q.request)).toEqual(['make the coin gold', 'the player falls through the bridge']);
     // The key reached the network with every request, and is in nothing that was written or said.
     expect(net.calls.map((c) => c.key)).toEqual([KEY, KEY]);
@@ -566,10 +694,26 @@ describe('a whole run, on a connection that answers by hand', () => {
     expect(net.calls).toHaveLength(1);
     expect(r.cases[0].requests.map((q) => q.now)).toEqual(['applied', 'error']);
     expect(r.cases[0].stopped).toMatch(/^A request was not sent\. Stopped: the service counted 240,000 tokens in, more than the estimate by contents allowed \(15\d,\d{3}\)/);
-    expect(r.notRun).toEqual([{ id: 'tactics', why: 'The run had stopped: a figure it rested on had turned out wrong.' }]);
+    expect(r.notRun).toEqual([{ id: 'tactics', why: expect.stringMatching(/^The run had stopped\. Stopped: the service counted 240,000 tokens in, more than the estimate by contents allowed/) }]);
     expect(r.text).toMatch(/- Set aside for each request: \*\*the estimate by its contents\*\* \(asked for\)\. The limit was kept by an estimate, not guaranteed\./);
     expect(r.text).toMatch(/\*\*The estimate by contents was wrong for 1 of 1 request\*\*: the service counted more tokens in than it allowed\. The run stopped there\./);
     expect(r.text).toMatch(/\| \$11\.62 \| \*\*\$3\.50\*\* \| \$0\.988 \|/);
+  }, 120_000);
+
+  it('the report and the spending are kept after every case, so a run that is interrupted leaves its record', async () => {
+    const net = service();
+    const kept: string[] = [];
+    let afterFirst = '';
+    await runLive(plan(35, ['edits', 'edits']), { inner: net.inner, connect: (metered) => scripted(metered, 'claude-opus-5-5') }, registry, {
+      write: (name, text) => {
+        kept.push(name);
+        if (name === 'report.md' && !afterFirst) afterFirst = text;
+      },
+    });
+    // After the first case, before the second is asked: its recording, the report so far and the spending so far.
+    expect(kept.slice(0, 3)).toEqual(['edits.with-history.pxlproj.json', 'report.md', 'spending.json']);
+    expect(afterFirst).toMatch(/Spent, by the service's own count of what was used: \$0\.856 over 2 requests answered\./);
+    expect(kept.filter((n) => n === 'report.md').length).toBeGreaterThanOrEqual(2);
   }, 120_000);
 
   it('a limit that cannot cover a case\'s first request: nothing is sent, nothing is judged, the case is not run', async () => {

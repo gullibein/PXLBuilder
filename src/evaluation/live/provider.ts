@@ -11,7 +11,7 @@ import { AIUnavailableError } from '../../core/ai/protocol';
 import type { AIProvider } from '../../core/ai/provider';
 
 /** The quick model that thinks aloud before a build, as in the app. */
-const QUICK: ClaudeModel = 'claude-haiku-5-5';
+export const QUICK: ClaudeModel = 'claude-haiku-5-5';
 
 /** Where a run's requests go, and the key with them: here and nowhere else, whatever the environment says. */
 export const SERVICE = 'https://api.anthropic.com';
