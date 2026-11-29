@@ -265,7 +265,7 @@ describe('the Claude call', () => {
   });
 
   it("a request's cost comes from the API's token counts (cache writes and reads priced as Anthropic prices them)", async () => {
-    // Opus 5.5: $4 in, $20 out per million; an hour's cache write 2×, a 5-minute one 1.25×, a read 0.1×.
+    // Opus 5.5: $4 in, $20 out per million; an hour's cache write 2×, a 5-minute one 1.25×, a read $0.20 (a twentieth).
     const u = usageCost('claude-opus-5-5', {
       input_tokens: 1000,
       output_tokens: 2000,
@@ -273,7 +273,9 @@ describe('the Claude call', () => {
       cache_creation_input_tokens: 30000,
       cache_creation: { ephemeral_1h_input_tokens: 25000, ephemeral_5m_input_tokens: 5000 },
     });
-    expect(u.cost).toBeCloseTo((1000 * 4 + 25000 * 8 + 5000 * 5 + 20000 * 0.4 + 2000 * 20) / 1e6, 10);
+    expect(u.cost).toBeCloseTo((1000 * 4 + 25000 * 8 + 5000 * 5 + 20000 * 0.2 + 2000 * 20) / 1e6, 10);
+    // (Sonnet 5.5 reads from the cache at $0.10.)
+    expect(usageCost('claude-sonnet-5-5', { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 1e6 }).cost).toBeCloseTo(0.1, 10);
     expect(usageCost('claude-haiku-5-5', { input_tokens: 1e6, output_tokens: 1e6 }).cost).toBeCloseTo(0.6, 10);
     expect(usageCost('some-other-model', { input_tokens: 1, output_tokens: 1 }).cost).toBeNull();
     // The answer carries it.

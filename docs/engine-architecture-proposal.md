@@ -2505,6 +2505,8 @@ and what the first stage would be now.
 4. *What cannot be judged is said.* A limit of the engine met by a build (the 100 shots, an actor count over
    the measured number, a level bigger than the AI's view of it) is listed with the case.
 
+*(Corrected in §35.5: the secure form cannot hold a key for Anthropic's API. What follows was wrong on that point.)*
+
 **Where a live run can happen** (§25.4), one thing new: this kind of session has a secure form for a key (the
 key goes to the provider's address only, and is never shown to the assistant or written anywhere in the
 repository). So option B can be run here: the estimate is shown, the user says go, the runner holds to the
@@ -3847,7 +3849,7 @@ of §30.13 before and after; nothing is told to the AI that the engine does not 
 Where it goes on the roadmap is a decision with the answers. It does not wait on the world work (W2 to W4),
 and it meets W1.2 at one point: things that push each other are the slowest kind measured.
 
-## 33. V1.5a: the evaluation harness (built; no model was asked, nothing was spent)
+## 33. V1.5a: the evaluation harness (built; no model was asked, nothing was spent; corrected in four places by §35.1)
 
 What §25 proposed for its first stage, with the conditions of the review that approved it. Everything here runs
 without a network. The first live run (V1.5b) is not started and not built: it waits for the user.
@@ -4152,7 +4154,7 @@ e-mail address, no person's name, no path on a disk, no account id, no network a
 Nothing was removed. Taking something out of what is already pushed would mean rewriting the repository's
 history; it can be done if the user wants it.
 
-### 33.9 The first live run (V1.5b), proposed; not started
+### 33.9 The first live run (V1.5b), proposed; not started (the runner is now built: §35)
 
 Nine cases: the platformer, falling blocks, the shooter, chess, tactics, the open city, pinball, and the card
 game in both languages (the eight kinds the review named; the card game twice, since one language alone cannot
@@ -4167,7 +4169,7 @@ connection, the saved recording, the estimate shown first, the limit held); it r
 runner. Decisions asked of the user before it: the model; the spending limit; here with the secure key form, or in
 the app.
 
-## 34. Physics for things that fall and bounce, and for liquids: investigation and proposal (nothing built, nothing approved)
+## 34. Physics for things that fall and bounce, and for liquids: investigation and proposal (nothing built, nothing approved; direction given: §34.13)
 
 Asked for in §32, with the answers given since: liquids both flowing and still, of several kinds; solids that
 fall, bounce, slide, roll, are pushed, stack and collide, with turning and toppling as a later capability of its
@@ -4438,3 +4440,261 @@ others. PH5 is the largest and the least certain.
 4. May a body knock a character back, by a setting on the body?
 5. When: after V1.5b's first run, or alongside it? And before or after W1.2 and W2?
 6. For PH6 only, later: write it, or weigh a library then.
+
+### 34.13 Direction given on this proposal (recorded; nothing is approved for building)
+
+The review agreed with the four modules and set a direction. It changes the stages of §34.10 in one place and
+adds requirements. Physics stays its own proposal and roadmap item; it is not started, and it does not hold up
+the first live evaluation.
+
+**The order within bodies.** Moved and turned solids that strike are not a stage after bodies: they are part of
+the first body work. What that first work must hold, in the order given:
+
+1. Circle against circle, and circle against solids (round things collide as circles).
+2. Bounce, grip and sliding.
+3. Body against body, and stacks that stand still.
+4. Collision surfaces that move and turn, passing on the speed of the point of contact: a ball struck near a
+   flipper's tip is thrown harder than one struck near its root, because the tip moves faster. A flipper is the
+   test.
+5. Sleep, and no cost for bodies at rest.
+
+So PH1 and PH2 of §34.10 are one stage. Bodies themselves turning and toppling stays later (PH6).
+
+**Fast things must not pass through thin ones.** §34.3 proposed moving a fast body in shorter pieces within a
+step. The requirement is stronger than that: a ball at any speed the engine allows must not get through a wall or
+a flipper between two steps. This is now an acceptance test of the first stage, not a property hoped for: a ball
+fired at the engine's top speed at the thinnest solid a level can hold, and at a flipper in mid-swing, from many
+angles and offsets, never ends on the other side. Whether shorter pieces are enough or the path between two steps
+has to be tested as a swept shape is decided by that test.
+
+**Liquid in cells is accepted as the first form**, with waves, arcing jets and bodies pushing liquid aside left
+for later. Those three are to be written wherever liquid is described (to the user in the editor, to the AI in
+its guidance), so that nothing implies them.
+
+**Settled liquid must sleep: an acceptance requirement.** The sketch of §34.8 left 8,221 cells awake 1,500
+steps after pouring stopped. That is the failure the stage must not have. Required: a body of liquid that has
+found its level has no cell awake within a bounded number of steps, stays asleep until something next to it
+changes, and a change wakes only what it can reach. Measured, in the engine: cells awake over time after a pour
+ends; the cost of a step with a large pool at rest.
+
+**The sketches are estimates, not proof.** Every target of §34.8 is to be measured in the engine, in the
+browser, with drawing, in scenes with real interaction (piles, moving solids, liquid meeting bodies), and each
+with both its middle frame and its worst. A stage whose numbers are not measured that way has not met them.
+
+**Unchanged:** a game that does not choose physics runs the code it runs today; the recorded fingerprints are
+the gate at every stage; characters do not become bodies.
+
+## 35. After the review of V1.5a: four corrections, and the live runner with its spending controls (built; no request made to any model)
+
+The review accepted V1.5a and asked for four corrections to how cases are judged before any live run, and for
+the live runner to be built and its spending controls shown first. Both are done here. Nothing was sent to a
+model and nothing was spent: every "network" in the runner's tests is a function that answers from a script.
+
+### 35.1 The four corrections
+
+**1. The Icelandic card-game request: the user's own words wherever they were typed, the rest labelled.**
+The request was never typed as one: the build on record took eight requests, each answering what the last answer
+had built. The case's request is now eight parts, each with where its words come from (`cases.ts`,
+`CARD_IS_PARTS`):
+
+| Part | Origin | From |
+| --- | --- | --- |
+| 1. Make a card game played against the computer | Reconstructed | The first request named the game by a trade name and did not say who the other player is |
+| 2. "It is a classic game… It is NOT a platformer game!!" | **Original**, exactly | Request 2 |
+| 3. A card fits by colour or number | Reconstructed | The user gave the rules by the game's name and a link |
+| 4. See the hand; choose with the arrow keys; P for pass, D to draw; a card that does not fit says "ekki hægt" | **Original**, exactly | Request 4 |
+| 5. The special cards: skip a turn, reverse, draw two | Reconstructed (the cards' names are the user's) | Request 5 said they "are missing", of a build |
+| 6. Players START with 7 cards; drawing must always go on | **Original**, exactly (with its slip, "7 spila") | Request 8 |
+| 7. No limit on the hand; who does not play must draw | **Original**, exactly | Request 7 |
+| 8. Who gets rid of all cards first wins | Reconstructed | Never typed; it came with the game's name |
+
+A test finds each original part word for word in the saved build's file, and checks that no reconstructed part
+is passed off as one. The English request is the Icelandic part for part, every part a translation and none of
+its own; a test compares the two for the same numbers, keys, quoted message and emphasis. Left out, and said in
+the code: the trade name and the link to the rules, the complaints about earlier builds, and the later request
+for choosing several cards at once with other keys.
+
+One requirement that the earlier case had dropped is back because it is the user's: "P for pass". It sits
+beside "who does not play must draw", as it did in the user's own requests.
+
+**2. An edits case is judged only after an edit has been made.** Before, the game as given was judged and its
+bridge check failed. Now: with no request made, both edit checks are *not judged* ("No edit has been made: this
+is the game as it was given"). The bridge check belongs to the second request and is judged only once that one
+has been made. And the stand-in now makes the edits for real: two answers written by hand, put through the real
+request flow as a recording; both checks then pass, every layer is judged and passes, and the case is a
+**success**: the only one in the tests, by answers a person wrote. Requests made whose work was not done fail,
+with what was seen.
+
+**3. A missing engine part counts only against a case that needs it.** This was already how it worked (each
+case names its parts; only those are looked up) and is now a test: all five parts are missing today; a tactics
+game with every layer passed is a success all the same; only the pinball and the two card cases name any part;
+lists in scripts are no concern of a pinball table.
+
+**4. What could not be exercised is not judged: never passed, never failed.** Every check that could end in
+"failed" was gone through for whether the failure was *seen*, or was only the script not finding its way.
+
+| Was "failed" | Is now | Why |
+| --- | --- | --- |
+| Cards: no hand found on the screen | Not judged, and so is everything about the hand | The cards may be drawn in a way the script does not recognise |
+| Cards: no way found to play a card | Not judged | The request does not say which key plays a card; the script only looked |
+| Goal: nothing in the level is a goal the script can stand on | Failed only if nothing at all can finish the level (no goal, no rule or script that completes it); else not judged | A script may end the level at a place the script cannot know |
+| Abilities: the character has no dash as the engine knows it | Not judged (Shape still fails) | A dash made by a script has a key the script cannot know |
+| Doors: nothing opens as the engine knows a door | Not judged | A door made by a script cannot be found |
+| Chess: no piece where the usual set-up has one | Not judged | The usual set-up is the script's assumption |
+| Tactics: no menu with an order came | Not judged | The script does not know how this game takes orders |
+| Tactics: no second round | Failed only if the turn went to the other side and never came back; else not judged | The script may not have found how to end its turn |
+| Role-playing: nothing began on meeting things | Failed only if every kind of thing was tried | |
+| City: no vehicle made the character faster | Not judged | Where to stand to get in is the script's guess |
+| A follow-up request that was not made | Not judged (it was left out of the report before) | |
+
+And the other way round: **a key the request names is tried as named, and that is the requirement.** "D to draw
+a card", "Space places my mark", "up turns it", "X fires", "Space launches, the arrow keys are the flippers",
+"digs with the arrow keys". The script finds which action that key gives in the game (a game may set its own
+keys) and presses it. If it does nothing, that is a failure seen, even when another key does the job, which is
+then said. On the card build: D is the game's "fire" key; pressed at the player's first turn, the hand had no
+card more. Failed, with evidence.
+
+The report now says how many checks of a layer were judged ("Plays: uncertain (6 of 8 checks judged)").
+
+**What these changed in the stand-in results:** the platformer's Plays is now uncertain (its follow-up, the
+double jump, was never asked); the edits game as given is uncertain with Plays not judged, where it was failed;
+nothing else moved. Pinball and the card build fail as before, on the same checks.
+
+**One thing the review's audit showed that is not fixed:** Shape cannot tell a pinball table from a card game.
+Both have nothing steered and their rules in scripts. A table judged as a card game passes Shape and has every
+hand check not judged. Shape says what kind of thing a game is in the engine's terms, not what it is about.
+
+### 35.2 The live runner: what was built
+
+| Part | Where | What it is |
+| --- | --- | --- |
+| The budget | `src/evaluation/live/budget.ts` | The limit, what is set aside, what is known and unknown |
+| The meter | `live/meter.ts` | The one door every billable request goes through: works out the most it can cost, has the budget set it aside or refuse, reads afterwards what was used |
+| The connection | `live/provider.ts` | The same request the app makes (`askClaude`), by a client that asks through the meter and never asks again by itself |
+| The run | `live/run.ts` | The plan shown first; the cases one after another through the real request flow; the report; the recordings |
+| The command | `scripts/evaluate-live.mjs`, `live/cli.ts` | Shows the plan and sends nothing, unless told to go with a limit and a key in the environment |
+| Tests | `live/live.test.ts` (21) | Each control below, on a network that answers from a script |
+
+The meter is given to the Anthropic client as its network. So whatever asks (the request flow's second answer,
+a reply format tried again, the quick model that thinks aloud first) asks through it; there is no path round it.
+And while a run lasts the ordinary way out to the network is shut: anything else that reaches for it is stopped
+(tested: a stray request made in the middle of a run goes nowhere, and the network is as it was afterwards).
+
+### 35.3 The six things asked to be shown
+
+**1. The most a request can cost is worked out before it is sent**, from the request itself:
+
+- *in:* no more tokens than the request has bytes (a token is never less than a byte of what is sent), plus
+  4,000 for what the service puts around it, at the dearest price that input can have (written to the one-hour
+  cache: twice the input price);
+- *out:* no more than the request's own limit on the answer (128,000 tokens as the app asks; thinking included)
+  at the output price;
+- a model with no price in the table, or a request with no limit on its answer, has no maximum, and is not sent.
+
+For a request the size the app makes for a new game (about 260,000 bytes) to Claude Opus 5.5 that maximum is
+**about $4.70**. Such requests have really cost $0.30 to $1.10 on record. The bound is loose on purpose: it is
+the only kind that needs no guess. *Tested:* the arithmetic to the cent; a real request of the app's put through
+the real client had several times as many bytes as the tokens the "service" counted.
+
+**2. A request is refused if what is left cannot cover its maximum.** It is not sent: in the test the network
+is never reached, nothing is counted as spent, and the refusal says the two numbers.
+
+**3. Requests in flight are in the reservation.** A request's maximum stays set aside until its answer has
+been read to the end. *Tested:* with one request held open, a second that would not fit beside it is refused,
+though the first then costs a fraction of a cent; after it is settled, the next one goes. And a run of 400 random
+reservations and settlements, in any order, never has known + unknown + in flight above the limit.
+
+**4. No unbounded retries.** The client's own repeat of a failed request is switched off. *Tested:* an
+"overloaded" answer from the service is one request, where the client would by itself have made three. The
+runner asks each request once and each case once; a failed request is reported as failed. The request flow's
+own second rounds (an answer sent back once with its problem, a game built in two parts, code asked for) are
+each a metered request. Over all of it there is a most-requests-in-all (60 by default), past which nothing
+leaves.
+
+**5. The key.** The runner reads it from the environment and hands it to the client; the client puts it in the
+request's header; the meter passes headers on and keeps none. *Tested* with a made-up key of a real key's shape:
+it reaches the "network" with every request, and it is in no file written, no line said, no entry of the budget
+and not in the report. Every text the runner writes also goes through the same key search "Save with history"
+uses. It is never a command-line argument.
+
+**6. The report shows what was really charged, and what is not known, apart.** Each request is charged at the
+service's own count of what it used. Where that cannot be known, the request is listed as unknown with the most
+it could have cost, and it counts against the limit at that maximum for good. Unknown is never taken as nothing.
+Cases where it arises, each tested: the answer broke off before the service said what was used; no answer came
+back at all; another model than the one asked answered. An error answer from the service (overloaded, refused)
+is not charged, and is listed at $0 with its status.
+
+The form of the report, from a made-up run (no model, invented usage, one cost made unknown on purpose), is in
+`docs/evaluation/sample-live-report.md`: the table of cases with the five layers; each case's checks; then
+**Spending** (limit; spent by the service's count; not known, each with its maximum; in all at most; requests
+sent and not sent), **Not run**, **Cut short**, and every request as charged.
+
+### 35.4 What "hard ceiling" does and does not mean here
+
+It means: no request is sent that could take the run past the limit, by the rules above. It rests on three
+things, said so they can be checked:
+
+1. **The prices are the repository's** (`core/ai/claude.ts`: Claude Opus 5.5 at $4 in, $20 out, $0.20 read
+   from cache, per million tokens). The plan prints them. If the provider's price is higher, the bound is too low
+   by that much. They were checked against a price list dated 2026-11-03; they should be checked again on the day.
+2. **"A token is never less than a byte"** holds for text. The 4,000 added is an allowance for what the service
+   adds around a request (how the reply format is put to the model), not a proven bound.
+3. **Another model answering after a refusal is switched off for a run.** The app lets the service hand a
+   refused request to another model; what that model costs is not in the request, so no maximum could be worked
+   out without assuming which model it is. The runner asks without it: a refused request is reported as refused.
+   This is the one place a run's request differs from the app's. It can be switched on (`--with-fallback`); the
+   maximum then adds the same again at $5 and $25 a million, which is an assumption about which model answers, and
+   a request it answers is reported as of unknown cost.
+
+Outside the runner, one more backstop is worth having and is the user's to set: a key made for this run, in a
+workspace with its own spending limit at the provider, deleted afterwards.
+
+**What the limit costs in headroom.** Because each request must be covered at its maximum, the run stops when
+less than one maximum is left: with a $35 limit, after about **$30** really spent. By the builds on record nine
+cases come to $11 to $34. So $35 may end a case or two short; the report then lists them as not run. A limit of
+$40 leaves about $35 to be really spent. This is the user's choice; the plan shows the number before anything is
+sent.
+
+A found fault, fixed along the way: the app counted reading from the cache at a tenth of the input price; for
+Opus and Sonnet 5.5 it is a twentieth. The costs the app shows were slightly too high. Each model now has its own
+price for it.
+
+### 35.5 Where a run can happen, and what happens to the key in each
+
+An earlier section (§25.10) said this kind of session has a secure form for a key, which the assistant never
+sees. **That is wrong for Anthropic's API**: the form cannot hold a key for Anthropic's own hosts. The choices are:
+
+| Where | How the key is given | Who can read it | Stored? | Exists now? |
+| --- | --- | --- | --- | --- |
+| **On the user's own computer** | Set in the terminal for the one command: `ANTHROPIC_API_KEY=… node scripts/evaluate-live.mjs --limit=35 --go` | Only that computer | Not by the runner. A shell may keep the line in its history | Yes |
+| **In the app** (the user's browser) | Typed into ⋯ → AI connection, as for any use of the app | Only that browser. It goes from the browser to Anthropic and nowhere else | In the page's memory until the page is closed; in the browser's storage only if "remember" is ticked | The key store, yes. A panel to start a run from the app: **not built** |
+| **In this cloud session** | As an environment variable in the cloud environment's settings, entered there by the user | Everyone who uses that environment, and any command run in its sessions, the assistant's included | In plain text in the environment's settings, until removed | Yes |
+
+The runner behaves the same in all three: it hands the key to the client and writes it nowhere. The difference
+is who else can reach it. In the cloud session the honest statement is that the assistant *could* read it, not
+that it cannot. Recommended: the user's own computer (it works today), or the app once a panel exists. If the
+cloud session is used, a key made for the run and deleted after it.
+
+### 35.6 The first live run: what is still asked
+
+Nothing is started. Before it:
+
+1. Where: the user's computer, the app (a panel to build first), or here with the key readable as said.
+2. The limit: $35 as a ceiling (about $30 to spend), or $40 for about $35.
+3. Another model after a refusal: off (proposed), or on with the assumption above.
+4. The prices, checked on the day.
+
+The nine cases, the model (Claude Opus 5.5) and no automatic repeats are as the review set them.
+
+**Suites:** unit tests 1,380 passed (29 new); the same-answers harness holds 518 recorded plays (the play
+scripts of the evaluation tests changed, so those tests' own plays were recorded again; every other test's is as
+it was; five tests built on a level made anew each run are not compared, by name); browser tests 1,111 checks.
+The command was run without `--go`: it shows the plan and sends nothing; with `--go` and no key it does not start.
+
+Two things changed outside the evaluation, both said here so they are not found by surprise. The app's own cost
+figure for a request that reads from the cache is lower than it was (the browser test that showed $0.054 for
+1,000 tokens in, 25,000 from cache and 2,000 out now shows $0.049), because reading from the cache is priced at a
+twentieth of input for Opus and Sonnet 5.5, not a tenth. And the capacity test, which times the engine against
+ceilings, failed once on time alone when the suite around it grew (12.6 ms against a ceiling of 8; alone it
+passes): a ceiling passed once is now measured once more and the lower of the two counts, so a real slowdown,
+over it both times, still fails. The ceilings themselves are as they were.

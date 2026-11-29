@@ -116,6 +116,31 @@ describe('failures no model can be ordered to make, as hand-made recordings: eac
     return { r, report };
   };
 
+  it('the two edits made for real (answers written by hand, put through the request flow): only then are they judged, and here both hold', async () => {
+    const given = gameWithABrokenBridge(registry);
+    const id = (name: string) => given.definitions.find((d) => d.name === name)!.id;
+    const answer = (message: string, operations: unknown[]) => ({ kind: 'preview', message, changes: ['done'], operations, needCode: null, starter: null }) as never;
+    const rec: Recording = {
+      name: 'the two edits (answers made by hand)',
+      version: 'made by hand',
+      model: null,
+      requests: [
+        { time: 0, project: '', request: 'make the coin gold', about: 'project', steps: [], exchanges: [{ atMs: 0, tookMs: 0, sent: sent('make the coin gold'), answer: answer('The coin is gold now.', [{ op: 'set_component_field', target: 'definition', id: id('Coin'), component: 'Sprite', field: 'color', valueJson: '"#ffcc00"' }]) }], outcome: null, tookMs: null },
+        { time: 0, project: '', request: 'the player falls through the bridge', about: 'project', steps: [], exchanges: [{ atMs: 0, tookMs: 0, sent: sent('the player falls through the bridge'), answer: answer('The bridge is solid now.', [{ op: 'set_component_field', target: 'definition', id: id('Bridge'), component: 'Collider', field: 'isTrigger', valueJson: 'false' }]) }], outcome: null, tookMs: null },
+      ],
+    };
+    const r = await replay(rec, given);
+    expect(r.requests.map((q) => q.now)).toEqual(['applied', 'applied']);
+    const report = evaluate(caseById('edits'), r.project, registry, { source: rec.name, built: r.built, before: given, operations: r.operations, followUps: 1 });
+    expect(report.checks.filter((c) => c.layer === 'plays').map((c) => [c.what, c.verdict])).toEqual([
+      ['The coin is gold, and nothing else was changed for it', 'pass'],
+      ['The bridge holds the player up', 'pass'],
+    ]);
+    // Every layer judged and passed, and the case needs no engine part: the one success in these tests, by answers a person wrote.
+    expect(report.layers).toEqual({ built: 'pass', shape: 'pass', runs: 'pass', plays: 'pass', load: 'pass' });
+    expect(report.outcome).toBe('success');
+  }, 120_000);
+
   it('an answer cut off at the length limit: an error, the game untouched, the cut-off text kept word for word', async () => {
     const raw = '{"kind":"preview","message":"The coin is now gold.","operations":[{"op":"draw_sprite","target":"definition","id":"def_';
     const { r, report } = await judged(made('cut off (made by hand)', 'make the coin gold', [{ error: 'The AI response was incomplete. Try a smaller request.', raw }]));

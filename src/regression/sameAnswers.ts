@@ -83,6 +83,20 @@ class Trace {
 }
 
 let tracing = true;
+
+/**
+ * Runs `fn` with the games it plays left out of the test's fingerprint: for a measurement taken a second time (the
+ * first is the one whose play is compared).
+ */
+export function untraced<T>(fn: () => T): T {
+  const was = tracing;
+  tracing = false;
+  try {
+    return fn();
+  } finally {
+    tracing = was;
+  }
+}
 let realRandom: (() => number) | null = null;
 const traces = new Map<Runtime, Trace>();
 let order: Trace[] = [];

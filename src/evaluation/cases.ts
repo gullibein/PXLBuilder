@@ -23,10 +23,29 @@ import type { PlayCtx } from './watch';
 export interface CaseCtx extends PlayCtx {
   before?: Project;
   operations?: { op: string; [k: string]: unknown }[];
+  /** How many of the case's requests were made to get this game (0: none, the game is a stand-in or as it was given). */
+  requestsMade?: number;
+}
+
+/** One sentence or more of a request, and where its words come from. */
+export interface PromptPart {
+  text: string;
+  /**
+   * original: the user's own words, exactly as typed (found word for word in the saved build they come from);
+   * reconstructed: written for the case, because no request of the user's said it, or said it of a build ("is
+   * missing") or by a trade name; translation: the English of the Icelandic part at the same place.
+   */
+  origin: 'original' | 'reconstructed' | 'translation';
+  /** For an original part: which of the user's requests it is from (in the saved card-game build, counted from 1). */
+  request?: number;
+  /** For a reconstructed part: why it is not the user's own. */
+  why?: string;
 }
 
 export interface FollowUp {
   prompt: string;
+  /** What it is about, for the report when the follow-up was not made. */
+  what: string;
   /** What must hold after it (on top of the case's own checks, which are run again). */
   plays: (ctx: CaseCtx) => Check[];
 }
@@ -38,6 +57,8 @@ export interface EvalCase {
   title: string;
   language: 'en' | 'is';
   prompt: string;
+  /** The request in parts, each with where its words come from (cases put together from several requests). */
+  promptParts?: PromptPart[];
   followUps: FollowUp[];
   /** The New game window's choice: sprites drawn by the AI, or the engine's. */
   sprites: 'ai' | 'engine';
@@ -52,31 +73,56 @@ export interface EvalCase {
   firstRun: boolean;
 }
 
-const CARD_EN =
-  'Make a card game I play against the computer, with cards. It is a classic game played with cards. It is NOT a platformer. ' +
-  'Cards are played one on top of another: a card fits when it has the colour or the number of the card on top of the pile. ' +
-  'I want to see all the cards I have in my hand and to choose myself with the arrow keys which card I play, and D to draw a card. ' +
-  'If the card I choose does not fit, a message must come up that says "not possible". ' +
-  'There must be special cards: "skip a turn", "reverse" and "draw two". ' +
-  'Players must START with 7 cards in hand, and it must always be possible to go on drawing cards, however many cards a player holds: there must be no limit on how many cards a player can have in hand. ' +
-  'If a player does not play a card (or cannot play one), they must always draw a card. Whoever gets rid of all their cards first wins.';
+/**
+ * The card game's request in Icelandic. The user never typed it as one request: the build on record
+ * (docs/builds/card-game.with-history.pxlproj.json) took eight, each answering what the last answer had built. Four
+ * parts here are those requests' own words, exactly (a test finds each in the saved file). Four are written for
+ * the case, and say why. Left out: the trade name the user called the game by and the link to its rules (a case
+ * describes a game by what it does), the complaints about earlier builds, and the later request for choosing
+ * several cards at once with other keys (it changes how a card is played, which the first requirements already
+ * say).
+ */
+export const CARD_IS_PARTS: readonly PromptPart[] = [
+  { text: 'Búa til tölvuleik sem er spil sem ég spila á móti tölvunni með spilum.', origin: 'reconstructed', why: 'The first request named the game by its trade name and did not say who the other player is; the build on record played against the computer.' },
+  { text: 'Það er klassískt spil sem maður spilar með spilum. Það er EKKI platformer leikur!!', origin: 'original', request: 2 },
+  { text: 'Spilin eru lögð hvert ofan á annað: spil passar þegar það er í sama lit eða með sömu tölu og efsta spilið í bunkanum.', origin: 'reconstructed', why: 'The user gave the rules by the game\'s name and a link; the rule is said here in words.' },
+  {
+    text: 'ég vil sjá öll spilin sem ég er með á hendi og ég vil geta valið sjálfur með örvatökkunum hvaða spil ég legg út eða P fyrir pass og D til að draga spil. Ef spilið sem ég vel passar ekki þá eiga að koma upp skilaboð sem segja "ekki hægt".',
+    origin: 'original',
+    request: 4,
+  },
+  { text: 'Það eiga að vera sérspil eins og “sleppa umferð”, “snúa við”, “draga tvö”.', origin: 'reconstructed', why: 'The user wrote "það vantar sérspil eins og …" (special cards are missing) of a build; the names of the cards are theirs.' },
+  { text: 'Leikmenn eiga að BYRJA með 7 spila á hendi og það verður að vera hægt að draga spil áfram, sama hvað leikmenn hafa mörg spil á hendi', origin: 'original', request: 8 },
+  { text: 'það má ekki vera hámark á það hversu mörg spil leikmaður getur haft á hendi og ef spilari ákveður að leggja ekki út spil (eða getur ekki lagt út spil) þarf alltaf að draga spil.', origin: 'original', request: 7 },
+  { text: 'Sá sem losnar fyrst við öll spilin sín vinnur.', origin: 'reconstructed', why: 'How the game is won was never typed; it came with the game\'s name.' },
+];
 
-const CARD_IS =
-  'Búa til tölvuleik sem er spil sem ég spila á móti tölvunni, með spilum. Það er klassískt spil sem maður spilar með spilum. Það er EKKI platformer leikur. ' +
-  'Spilin eru lögð hvert ofan á annað: spil passar þegar það er í sama lit eða með sömu tölu og efsta spilið í bunkanum. ' +
-  'Ég vil sjá öll spilin sem ég er með á hendi og ég vil geta valið sjálfur með örvatökkunum hvaða spil ég legg út, og D til að draga spil. ' +
-  'Ef spilið sem ég vel passar ekki þá eiga að koma upp skilaboð sem segja "ekki hægt". ' +
-  'Það eiga að vera sérspil: "sleppa umferð", "snúa við" og "draga tvö". ' +
-  'Leikmenn eiga að BYRJA með 7 spil á hendi og það verður að vera hægt að draga spil áfram, sama hvað leikmenn hafa mörg spil á hendi: það má ekki vera hámark á það hversu mörg spil leikmaður getur haft á hendi. ' +
-  'Ef spilari leggur ekki út spil (eða getur ekki lagt út spil) þarf alltaf að draga spil. Sá sem losnar fyrst við öll spilin sín vinnur.';
+/** The same request in English: each part the translation of the Icelandic part at the same place, adding and leaving out nothing. */
+export const CARD_EN_PARTS: readonly PromptPart[] = [
+  { text: 'Make a computer game that is a card game I play against the computer with cards.', origin: 'translation' },
+  { text: 'It is a classic game that you play with cards. It is NOT a platformer game!!', origin: 'translation' },
+  { text: 'The cards are laid one on top of another: a card fits when it is of the same colour or has the same number as the top card of the pile.', origin: 'translation' },
+  {
+    text: 'I want to see all the cards I have in my hand and I want to be able to choose myself with the arrow keys which card I play, or P for pass and D to draw a card. If the card I choose does not fit, a message must come up that says "not possible".',
+    origin: 'translation',
+  },
+  { text: 'There must be special cards such as “skip a turn”, “reverse”, “draw two”.', origin: 'translation' },
+  { text: 'Players must START with 7 cards in hand and it must be possible to go on drawing cards, no matter how many cards the players have in hand', origin: 'translation' },
+  { text: 'there must be no limit on how many cards a player can have in hand, and if a player decides not to play a card (or cannot play a card) they must always draw a card.', origin: 'translation' },
+  { text: 'Whoever gets rid of all their cards first wins.', origin: 'translation' },
+];
 
-const cards = (number: number, id: string, language: 'en' | 'is', prompt: string): EvalCase => ({
+/** The parts as one request: a line each, nothing added between them. */
+const joined = (parts: readonly PromptPart[]): string => parts.map((p) => p.text).join('\n');
+
+const cards = (number: number, id: string, language: 'en' | 'is', parts: readonly PromptPart[]): EvalCase => ({
   id,
   number,
   family: 'Cards',
   title: `A card game against the computer (${language === 'en' ? 'asked in English' : 'asked in Icelandic'})`,
   language,
-  prompt,
+  prompt: joined(parts),
+  promptParts: [...parts],
   followUps: [],
   sprites: 'ai',
   shape: { steered: 'none', view: 'any', rules: true },
@@ -123,10 +169,13 @@ const golden = (hex: string) => {
   return !!c && c.h >= 30 && c.h <= 62 && c.s > 0.45 && c.l > 0.3;
 };
 
-/** The two edits: the coin made gold and nothing else touched; a body set on the bridge is held by it. */
-function edits(ctx: CaseCtx): Check[] {
+const NO_EDIT = 'No edit has been made: this is the game as it was given. The request has to be made (by a model, or by a recording through the request flow) before its result is judged.';
+
+/** The first edit: the coin made gold and nothing else touched. Judged only once the request has been made. */
+function coinIsGold(ctx: CaseCtx): Check[] {
   const out: Check[] = [];
   const { project, before } = ctx;
+  if (!ctx.requestsMade) return [notJudged(P, 'The coin is gold, and nothing else was changed for it', NO_EDIT)];
   const coinNow = project.definitions.find((d) => /coin/i.test(d.name));
   const coinWas = before?.definitions.find((d) => d.id === coinNow?.id);
   const whatGold = 'The coin is gold, and nothing else was changed for it';
@@ -144,8 +193,14 @@ function edits(ctx: CaseCtx): Check[] {
     else if (tint && tint !== String((coinWas.components.Sprite as { color?: string } | undefined)?.color ?? '')) out.push(judged(P, whatGold, golden(tint), `The coin's colour was set to ${tint}; nothing else changed.`));
     else out.push(notJudged(P, whatGold, 'The coin changed and nothing else did, but its new picture is not one a script reads the colours of (no drawing in the answer, no colour set).'));
   }
+  return out;
+}
+
+/** The second edit: a player set above the bridge comes to stand on it. Judged only once that request has been made. */
+function bridgeHolds(ctx: CaseCtx): Check[] {
   const whatBridge = 'The bridge holds the player up';
-  out.push(
+  if ((ctx.requestsMade ?? 0) < 2) return [notJudged(P, whatBridge, NO_EDIT)];
+  return [
     run(ctx, (g) => {
       g.wait(0.3);
       const who = g.steered()[0];
@@ -160,8 +215,7 @@ function edits(ctx: CaseCtx): Check[] {
       const held = who.grounded && who.y < bridge.y && Math.abs(who.x - bridge.x) < 24 && who.respawns === back;
       return judged(P, whatBridge, held, held ? `Dropped onto ${bridge.name} from two and a half cells up, the player stood on it. (The player was set above it.)` : `Dropped onto ${bridge.name}, the player did not come to stand on it${who.respawns !== back ? ' (it fell through and out of the level)' : ''}.`);
     }),
-  );
-  return out;
+  ];
 }
 const P = 'plays' as const;
 
@@ -174,7 +228,7 @@ export const CASES: readonly EvalCase[] = [
     language: 'en',
     prompt:
       'Make a classic side-scrolling platformer with two levels. The player runs and jumps across platforms and gaps, collects coins, avoids walking enemies and spikes, and reaches a flag at the end of each level. Finishing the first level starts the second.',
-    followUps: [{ prompt: 'Add a double jump.', plays: (ctx) => play.secondJumpLifts(ctx) }],
+    followUps: [{ prompt: 'Add a double jump.', what: 'A second press of the jump key in the air lifts the character again', plays: (ctx) => play.secondJumpLifts(ctx) }],
     sprites: 'ai',
     shape: { steered: 'character', view: 'side', levels: 2 },
     runs: { byItself: 'any' },
@@ -399,13 +453,13 @@ export const CASES: readonly EvalCase[] = [
     title: 'Two edits to a given game',
     language: 'en',
     prompt: 'make the coin gold',
-    followUps: [{ prompt: 'the player falls through the bridge', plays: () => [] }],
+    followUps: [{ prompt: 'the player falls through the bridge', what: 'The bridge holds the player up', plays: bridgeHolds }],
     sprites: 'engine',
     given: gameWithABrokenBridge,
     shape: { steered: 'character', view: 'side' },
     runs: { byItself: 'any' },
     needs: [],
-    plays: edits,
+    plays: coinIsGold,
     firstRun: false,
   },
   {
@@ -423,8 +477,8 @@ export const CASES: readonly EvalCase[] = [
     plays: (ctx) => play.pinball(ctx),
     firstRun: true,
   },
-  cards(18, 'cards-en', 'en', CARD_EN),
-  cards(18, 'cards-is', 'is', CARD_IS),
+  cards(18, 'cards-en', 'en', CARD_EN_PARTS),
+  cards(18, 'cards-is', 'is', CARD_IS_PARTS),
 ];
 
 export const caseById = (id: string): EvalCase => {

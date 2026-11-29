@@ -30,3 +30,10 @@ the browser and operating system as the browser names them, the screen's size, t
 saves and requests, the AI settings (never a key), the totals spent, the console's lines, the last play's
 report, and the AI's answers.
 
+## Keeping sessions apart
+
+The pinball file's console holds lines from the crime-city session: "Save with history" writes the console of the
+whole visit to the page, and the two games were made in one visit. Nothing in those lines is private, and the
+file is kept as saved. The live evaluation runner (§35) does not have this: it writes one file a case, holding
+only that case's requests. For a build saved by hand, a new visit to the page per game keeps them apart.
+

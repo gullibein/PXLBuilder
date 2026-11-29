@@ -21,9 +21,11 @@ export const MODEL = 'claude-opus-5-5';
  * price list). Opus is the default; the others cost less and may get hard requests wrong more often.
  */
 export const CLAUDE_MODELS = {
-  'claude-opus-5-5': { name: 'Claude Opus 5.5', input: 4, output: 20 },
-  'claude-sonnet-5-5': { name: 'Claude Sonnet 5.5', input: 2, output: 10 },
-  'claude-haiku-5-5': { name: 'Claude Haiku 5.5', input: 0.1, output: 0.5 },
+  'claude-opus-5-5': { name: 'Claude Opus 5.5', input: 4, output: 20, cacheRead: 0.2 },
+  'claude-sonnet-5-5': { name: 'Claude Sonnet 5.5', input: 2, output: 10, cacheRead: 0.1 },
+  // (Prompts up to 100,000 tokens; beyond that Haiku costs 0.5 in and 2.5 out. The app only asks it for a few lines.
+  // Its cache-read price was not in the price list this was checked against: a tenth of input is kept, as before.)
+  'claude-haiku-5-5': { name: 'Claude Haiku 5.5', input: 0.1, output: 0.5, cacheRead: 0.01 },
 } as const;
 export type ClaudeModel = keyof typeof CLAUDE_MODELS;
 export const isClaudeModel = (m: unknown): m is ClaudeModel => typeof m === 'string' && m in CLAUDE_MODELS;
@@ -41,7 +43,7 @@ export interface ClaudeUsage {
 
 /**
  * The price of a request: normal input, cache writes (1.25× input for 5 minutes, 2× for an hour), cache reads
- * (0.1× input) and output (thinking included).
+ * (each model's own price: a twentieth of input for Opus and Sonnet) and output (thinking included).
  */
 export function usageCost(model: string, u: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null; cache_creation?: { ephemeral_5m_input_tokens?: number; ephemeral_1h_input_tokens?: number } | null }): ClaudeUsage {
   const price = isClaudeModel(model) ? CLAUDE_MODELS[model] : null;
@@ -49,7 +51,7 @@ export function usageCost(model: string, u: { input_tokens: number; output_token
   const write1h = u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
   const write5m = u.cache_creation ? (u.cache_creation.ephemeral_5m_input_tokens ?? 0) : write - write1h;
   const read = u.cache_read_input_tokens ?? 0;
-  const cost = price ? (u.input_tokens * price.input + write5m * price.input * 1.25 + write1h * price.input * 2 + read * price.input * 0.1 + u.output_tokens * price.output) / 1e6 : null;
+  const cost = price ? (u.input_tokens * price.input + write5m * price.input * 1.25 + write1h * price.input * 2 + read * price.cacheRead + u.output_tokens * price.output) / 1e6 : null;
   return { model, inputTokens: u.input_tokens, cacheWriteTokens: write, cacheReadTokens: read, outputTokens: u.output_tokens, cost };
 }
 
@@ -119,14 +121,18 @@ interface Arriving {
 }
 
 /** Asks Claude for structured operations. Never throws for API problems: they come back as plain-language errors. */
-export async function askClaude(client: Anthropic, body: AIRequestBody, signal?: AbortSignal, model: ClaudeModel = MODEL, note: ClaudeNote = () => undefined, draft?: (soFar: string, channel?: string) => void): Promise<ClaudeResult> {
+/**
+ * `options.fallbacks: false`: the service is not let hand a refused request to another model (a run that must know
+ * the most a request can cost before it is sent: what another model costs is not in the request).
+ */
+export async function askClaude(client: Anthropic, body: AIRequestBody, signal?: AbortSignal, model: ClaudeModel = MODEL, note: ClaudeNote = () => undefined, draft?: (soFar: string, channel?: string) => void, options: { fallbacks?: boolean } = {}): Promise<ClaudeResult> {
   if (typeof body?.request !== 'string' || !body.request.trim() || typeof body.context !== 'object') {
     return { ok: false, status: 400, error: 'Missing request or context', kind: 'other' };
   }
   for (;;) {
     const arriving: Arriving = { text: '', tool: '', compact: false };
     try {
-      return await callClaude(client, body, model, signal, note, draft, arriving);
+      return await callClaude(client, body, model, signal, note, draft, arriving, options.fallbacks !== false);
     } catch (e) {
       if (e instanceof Anthropic.BadRequestError) {
         const why = apiErrorText(e);
@@ -170,7 +176,7 @@ export async function askClaude(client: Anthropic, body: AIRequestBody, signal?:
   }
 }
 
-async function callClaude(client: Anthropic, body: AIRequestBody, model: ClaudeModel, signal: AbortSignal | undefined, note: ClaudeNote, draft: ((soFar: string, channel?: string) => void) | undefined, arriving: Arriving): Promise<ClaudeResult> {
+async function callClaude(client: Anthropic, body: AIRequestBody, model: ClaudeModel, signal: AbortSignal | undefined, note: ClaudeNote, draft: ((soFar: string, channel?: string) => void) | undefined, arriving: Arriving, fallbacks = true): Promise<ClaudeResult> {
   // Fast: the same model thinking less (the biggest part of the wait).
   const effort = body.speed === 'fast' ? ('low' as const) : ('medium' as const);
   // The game's data is its own block, cached: a second request with the same game (the answer sent back to be fixed,
@@ -191,7 +197,7 @@ async function callClaude(client: Anthropic, body: AIRequestBody, model: ClaudeM
         ],
       },
     ],
-    ...(!accepted.fallbacks.has(model) ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
+    ...(fallbacks && !accepted.fallbacks.has(model) ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
   };
   // The system prompt (the same for every request, about 25,000 tokens) is cached for an hour, not 5 minutes, so a
   // pause between prompts doesn't mean paying to write it again.

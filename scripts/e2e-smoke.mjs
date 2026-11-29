@@ -4743,16 +4743,16 @@ try {
   {
     const sent = anthropicCalls.at(-1).sent;
     await check(anthropicCalls.at(-1).model === 'claude-opus-5-5' && sent.system.at(-1).cache_control?.ttl === '1h' && sent.system.at(-1).text.startsWith('EDITOR SETTINGS') && sent.messages[0].content[0].cache_control?.type === 'ephemeral', 'Opus by default; the system prompt is cached for an hour and the game data for the request');
-    // Each request's cost, from the token counts the API reported: Opus, 1,000 in + 25,000 from cache + 2,000 out = $0.054.
+    // Each request's cost, from the token counts the API reported: Opus, 1,000 in + 25,000 from cache + 2,000 out = $0.049 (cache reads at $0.20 per million).
     await kp.keyboard.press('Escape');
     await kp.getByTestId('console-toggle').click();
-    await check(async () => (await kp.getByTestId('console').innerText()).includes('AI request: $0.054 (claude-opus-5-5: 26,000 tokens in (25,000 from cache) · 2,000 out)'), 'the console says what the request cost ($0.054), worked out from the reported tokens');
+    await check(async () => (await kp.getByTestId('console').innerText()).includes('AI request: $0.049 (claude-opus-5-5: 26,000 tokens in (25,000 from cache) · 2,000 out)'), 'the console says what the request cost ($0.049), worked out from the reported tokens');
     await kp.getByTestId('tray').getByRole('button', { name: 'Close' }).click();
     // A cheaper model, chosen in AI connection, is the one asked.
     await kp.getByTestId('main-menu').click();
     await kp.getByTestId('menu-ai-connection').click();
     await dialog.getByTestId('ai-model-claude-haiku-5-5').click();
-    await check(async () => (await dialog.getByTestId('ai-model-hint').innerText()).includes('$0.1 per million tokens in') && (await dialog.getByTestId('ai-spend').innerText()).includes('$0.054 this session (1 request)'), 'choosing Haiku shows its price, and what has been spent so far');
+    await check(async () => (await dialog.getByTestId('ai-model-hint').innerText()).includes('$0.1 per million tokens in') && (await dialog.getByTestId('ai-spend').innerText()).includes('$0.049 this session (1 request)'), 'choosing Haiku shows its price, and what has been spent so far');
     await kp.keyboard.press('Escape');
     await kp.mouse.click(kAt(-200, -150).x, kAt(-200, -150).y);
     await kAsk('Make the player faster.');

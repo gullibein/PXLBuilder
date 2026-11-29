@@ -8,6 +8,8 @@
  * level check judges whether the place can be reached; the script judges what happens there. Each says so.
  */
 import { diagnoseLevel } from '../core/debug/diagnose';
+import { keyMap } from '../core/model/controls';
+import { winProblems } from '../core/model/reachability';
 import type { Action } from '../runtime/input';
 import { abilityKeys } from '../runtime/movement';
 import type { RuntimeEntity } from '../runtime/runtime';
@@ -21,15 +23,37 @@ const ACT_KEYS: Action[] = ['jump', 'interact', 'fire'];
 const list = (items: string[], most = 4) => (items.length > most ? `${items.slice(0, most).join(', ')} and ${items.length - most} more` : items.join(', '));
 const px = (n: number) => `${Math.round(n)} px`;
 
+/**
+ * The action a key on the keyboard gives in this game (a game may set its own keys). A request that names a key ("D
+ * to draw a card", "Space places my mark") is tried with that key: that is the requirement. Where the request names
+ * no key, the script has to look for a way; finding none is then not judged, since it has not tried every way.
+ */
+export const actionOf = (ctx: PlayCtx, code: string, fallback: Action): Action => (keyMap(ctx.project.settings.controls)[code] as Action | undefined) ?? fallback;
+
 // ------------------------------------------------------------------------------------------------ characters
 
 /** The keys move the character (and the jump key lifts it, from the side). */
 export function characterMoves(ctx: PlayCtx, view: 'side' | 'top' | 'any'): Check[] {
+  const steeredOnes = run(ctx, (g) => (begin(g), g.steered().length));
+  if (!steeredOnes) {
+    // No movement model steers anything: a script may. What an arrow key moves is what is elsewhere than without it.
+    const what = 'The arrow keys move something';
+    const pushed = (key: Action) => {
+      const t = twin(ctx, begin, (g) => (g.hold(key), g.wait(0.6), g.hold()), 0.1);
+      const m = t.caused.moved.filter((x) => !x.b.fixed).sort((a, b) => Math.hypot(b.dx, b.dy) - Math.hypot(a.dx, a.dy))[0];
+      return m ? { name: m.b.name, dx: m.dx, dy: m.dy } : null;
+    };
+    const [r, l, d, u] = [pushed('right'), pushed('left'), pushed('down'), pushed('up')];
+    const sideways = !!r && r.dx > 6 && !!l && l.dx < -6;
+    const upDown = !!d && d.dy > 6 && !!u && u.dy < -6;
+    const said = [r && `right moved ${r.name} ${px(r.dx)}`, l && `left moved ${l.name} ${px(l.dx)}`, d && `down moved ${d.name} ${px(d.dy)}`, u && `up moved ${u.name} ${px(u.dy)}`].filter(Boolean).join(', ');
+    return [judged(P, what, view === 'top' ? sideways && upDown : sideways || upDown, said ? `Nothing is steered by a movement model; against the same moment with no key: ${said}.` : 'Nothing is steered by a movement model, and each arrow key held for 0.6 s left everything where it is without it.')];
+  }
   return run(ctx, (g) => {
     begin(g);
     const who = g.steered()[0];
     const what = view === 'side' ? 'Left and right move the character, and the jump key lifts it off the ground' : 'The arrow keys move the character each way';
-    if (!who) return [failed(P, what, 'Nothing in the level is steered by a movement model.')];
+    if (!who) return [];
     g.until(() => who.grounded || view !== 'side', 2);
     const go = (a: Action) => {
       const [x, y] = [who.x, who.y];
@@ -87,7 +111,13 @@ export function goalWins(ctx: PlayCtx, wantNext: boolean): Check[] {
     const who = g.steered()[0];
     const goal = goalOf(g);
     const what = wantNext ? 'Reaching the goal wins the level and the next level starts' : 'Reaching the goal wins the level';
-    if (!who || !goal) return [failed(P, what, !who ? 'No character is steered.' : 'Nothing in the level is a goal.')];
+    if (!who) return [notJudged(P, what, 'No character is steered by a movement model, so the script has nothing to set on the goal.')];
+    if (!goal) {
+      // No goal the script can stand on. Either nothing at all can finish the level (seen: failed), or a rule or a
+      // script does, at a place the script cannot know (not judged).
+      const none = winProblems(ctx.project, ctx.sceneId ?? ctx.project.startSceneId, ctx.registry).find((p) => p.key === 'win-no-goal');
+      return [none ? failed(P, what, `Nothing in the level can finish it: no goal, and no rule or script that completes the level or goes on to another.`) : notJudged(P, what, 'Nothing in the level is a goal as the engine knows one; a rule or a script ends the level, at a place the script cannot know.')];
+    }
     const first = g.level;
     who.x = goal.x;
     who.y = goal.y;
@@ -121,7 +151,7 @@ export function abilityKeyActs(ctx: PlayCtx, does: RegExp, what: string): Check[
     },
     0,
   );
-  if (!key) return [failed(P, what, 'The steered character has no such ability as the engine knows it.')];
+  if (!key) return [notJudged(P, what, 'The character has no such ability as the engine knows it (Shape says so). One made by a script has a key the script cannot know.')];
   const me = [...t.acted.things.values()].find((s) => s.steered);
   const other = me && t.idle.things.get(me.key);
   if (!me || !other) return [failed(P, what, 'No steered character.')];
@@ -208,8 +238,8 @@ export function doorNeedsKey(ctx: PlayCtx): Check[] {
     begin(g);
     const who = g.steered()[0];
     const doors = g.things().filter((e) => e.base.components.Openable);
-    if (!who) return [failed(P, what, 'No steered character.')];
-    if (!doors.length) return [failed(P, what, 'Nothing in the level opens (no door as the engine knows one).')];
+    if (!who) return [notJudged(P, what, 'No character is steered by a movement model, so the script has nothing to set there.')];
+    if (!doors.length) return [notJudged(P, what, 'Nothing in the level opens as the engine knows a door. A door made by a script cannot be found by the script.')];
     const beside = (e: RuntimeEntity) => {
       who.x = e.x - (e.collider?.hw ?? 16) - (who.collider?.hw ?? 14) - 1;
       who.y = e.y;
@@ -281,8 +311,10 @@ export function fallingPieces(ctx: PlayCtx, clears: string): Check[] {
   };
   const [l, r] = [shift('left'), shift('right')];
   out.push(judged(P, 'Left and right move the falling piece', !!l && !!r && l.dx < -8 && r.dx > 8, `A press of left moved it ${px(l?.dx ?? 0)}, a press of right ${px(r?.dx ?? 0)} (against the same moment with no key).`));
-  const turnKey = (['up', 'jump', 'interact', 'fire', 'special'] as Action[]).find((k) => shift(k)?.turned);
-  out.push(judged(P, 'A key turns the falling piece', !!turnKey, turnKey ? `The ${turnKey} key changed the piece's shape on the board (wide for tall).` : 'No key (up, jump, interact, fire, special) changed the shape the piece takes up.'));
+  // (The request says the up key turns it: that key is the requirement. Another key that turns it is said, and is not it.)
+  const upKey = actionOf(ctx, 'ArrowUp', 'up');
+  const turnKeys = ([...new Set([upKey, 'up', 'jump', 'interact', 'fire', 'special'])] as Action[]).filter((k) => shift(k)?.turned);
+  out.push(judged(P, 'The up key turns the falling piece', turnKeys.includes(upKey), turnKeys.includes(upKey) ? `The ${upKey} key changed the piece's shape on the board (wide for tall).` : turnKeys.length ? `The up key did not change the shape the piece takes up; the ${turnKeys.join(' and ')} key did.` : 'The up key was pressed and the shape the piece takes up stayed as it was (nor did jump, interact, fire or special change it).'));
   // Lands, and the next comes; clears (seen only if the unskilled stacking happens to fill a row).
   const stacked = run(ctx, (g) => {
     lead(g);
@@ -315,12 +347,14 @@ export function fallingPieces(ctx: PlayCtx, clears: string): Check[] {
 
 export function shooting(ctx: PlayCtx): Check[] {
   const out: Check[] = [];
+  // (The request says X fires.)
+  const fire = actionOf(ctx, 'KeyX', 'fire');
   let flew = 0;
   const t = twin(
     ctx,
     begin,
     (g) => {
-      g.hold('fire');
+      g.hold(fire);
       g.wait(0.3);
       g.hold();
       const a = sight(g);
@@ -337,7 +371,7 @@ export function shooting(ctx: PlayCtx): Check[] {
     begin,
     (g) => {
       for (let s = 0; s < 20 && !g.stopped; s++) {
-        g.hold('fire', s % 2 ? 'left' : 'right');
+        g.hold(fire, s % 2 ? 'left' : 'right');
         g.wait(1);
       }
       g.hold();
@@ -356,7 +390,9 @@ export function shooting(ctx: PlayCtx): Check[] {
 /** Digging: a key takes ground away where the character is, and the character gets into where it was. */
 export function digging(ctx: PlayCtx, loose: boolean): Check[] {
   const out: Check[] = [];
-  const tries: Action[][] = [['down'], ['down', 'interact'], ['down', 'fire'], ['interact'], ['fire'], ['right'], ['right', 'interact'], ['right', 'fire']];
+  // (The request says the arrow keys dig. Other keys are tried after them, to say what does dig if they do not.)
+  const arrows: Action[][] = [['down'], ['right'], ['left'], ['up']];
+  const tries: Action[][] = [...arrows, ['down', 'interact'], ['down', 'fire'], ['interact'], ['fire'], ['right', 'interact'], ['right', 'fire']];
   let found: { keys: Action[]; t: ReturnType<typeof twin> } | null = null;
   for (const keys of tries) {
     const t = twin(
@@ -374,7 +410,17 @@ export function digging(ctx: PlayCtx, loose: boolean): Check[] {
       break;
     }
   }
-  out.push(judged(P, 'Digging takes the ground away', !!found, found ? `Holding ${found.keys.join(' and ')} for 2.5 s: ${found.t.caused.fewer.length} thing${found.t.caused.fewer.length === 1 ? '' : 's'} gone that stayed without it (${list([...new Set(found.t.caused.fewer.map((s) => s.name))])}).` : `No key or pair of keys tried (${tries.map((k) => k.join('+')).join(', ')}) took anything away.`));
+  const byArrows = !!found && arrows.some((a) => a.join() === found!.keys.join());
+  out.push(
+    judged(
+      P,
+      'Digging with the arrow keys takes the ground away',
+      byArrows,
+      found
+        ? `Holding ${found.keys.join(' and ')} for 2.5 s: ${found.t.caused.fewer.length} thing${found.t.caused.fewer.length === 1 ? '' : 's'} gone that stayed without it (${list([...new Set(found.t.caused.fewer.map((s) => s.name))])}).${byArrows ? '' : ' An arrow key alone took nothing away.'}`
+        : `Each arrow key was held for 2.5 s and took nothing away (nor did ${tries.slice(4).map((k) => k.join('+')).join(', ')}).`,
+    ),
+  );
   if (!found) return out;
   const me = [...found.t.acted.things.values()].find((s) => s.steered);
   const other = me && found.t.idle.things.get(me.key);
@@ -397,14 +443,16 @@ export function marksOnABoard(ctx: PlayCtx): Check[] {
   const out: Check[] = [];
   let place: Action | null = null;
   let t: ReturnType<typeof twin> | null = null;
-  for (const key of ACT_KEYS) {
+  // (The request says Space places the mark.)
+  const space = actionOf(ctx, 'Space', 'jump');
+  for (const key of [...new Set([space, ...ACT_KEYS])] as Action[]) {
     t = twin(ctx, begin, (g) => g.tap(key, 0.05, 0.1), 2.5);
     if (t.caused.more.length) {
       place = key;
       break;
     }
   }
-  out.push(judged(P, 'The action key puts a mark on the square chosen', !!place, place ? `The ${place} key made ${list(t!.caused.more.map((m) => m.name))} appear.` : 'No action key (jump, interact, fire) made anything appear on the board.'));
+  out.push(judged(P, 'Space puts a mark on the square chosen', place === space, place === space ? `The ${place} key made ${list(t!.caused.more.map((m) => m.name))} appear.` : place ? `Space put nothing on the board; the ${place} key made ${list(t!.caused.more.map((m) => m.name))} appear.` : 'Space was pressed and nothing appeared on the board (nor with interact or fire).'));
   if (!place || !t) return [...out, notJudged(P, 'The computer answers with a mark of its own', 'No mark could be placed.'), notJudged(P, 'A square taken cannot be taken again', 'No mark could be placed.'), notJudged(P, 'The game ends and says how', 'No mark could be placed.')];
   const kinds = new Set(t.caused.more.map((m) => m.def ?? m.name));
   out.push(judged(P, 'The computer answers with a mark of its own', t.caused.more.length >= 2 && kinds.size >= 2, `2.5 s after the player's mark there were ${t.caused.more.length} new things on the board, of ${kinds.size} kind${kinds.size === 1 ? '' : 's'}.`));
@@ -518,7 +566,7 @@ export function chess(ctx: PlayCtx): Check[] {
       const b = boardOf(g)!;
       const from: [number, number] = [i0 + 4, bottom - 1];
       const pawn = b.pieceAt(...from);
-      if (!pawn) return failed(P, asked[0], `No piece stands on the fifth square of the second row from the bottom (${probe.pieces} pieces on the board).`);
+      if (!pawn) return notJudged(P, asked[0], `The script takes the board to be set up in the usual way with the player's side at the bottom; no piece stands on the fifth square of the second row from the bottom (${probe.pieces} pieces on the board).`);
       const ok = move(g, from, [i0 + 4, bottom - 3]);
       const there = b.pieceAt(i0 + 4, bottom - 3);
       return judged(P, asked[0], ok && !!there && !b.pieceAt(...from), there ? `${there.name} now stands two squares forward, and its square is empty.` : `After choosing it and the square two forward, ${pawn.name} ${b.pieceAt(...from) ? 'still stands where it was' : 'is on neither square'}.`);
@@ -530,7 +578,7 @@ export function chess(ctx: PlayCtx): Check[] {
       const b = boardOf(g)!;
       const from: [number, number] = [i0, bottom];
       const rook = b.pieceAt(...from);
-      if (!rook) return failed(P, asked[1], 'No piece stands in the bottom left corner.');
+      if (!rook) return notJudged(P, asked[1], 'The script takes the board to be set up in the usual way; no piece stands in the bottom left corner.');
       move(g, from, [i0, bottom - 2]);
       return judged(P, asked[1], !!b.pieceAt(...from) && !b.pieceAt(i0, bottom - 2), b.pieceAt(i0, bottom - 2) ? `${rook.name} went over the pawn in front of it.` : `${rook.name} is still in its corner.`);
     }),
@@ -663,11 +711,34 @@ export function tactics(ctx: PlayCtx): Check[] {
         did = order;
       }
     }
-    out.push(judged(P, asked[1], state() !== was, state() !== was ? `${unit?.name} was chosen with the cursor and told "${did}" from its menu with a square beside it: a unit had moved or been hurt.` : unit ? `${unit.name} was chosen with the cursor${did ? `, told "${did}" and given each square beside it in turn` : ' and no menu with an order came'}: nothing moved and nobody was hurt.` : 'The side whose turn it is has no unit.'));
-    takeTurns(g, 60, () => (g.rt.kit.turns?.number ?? round) > round, 'wait');
+    out.push(
+      state() !== was
+        ? passed(P, asked[1], `${unit?.name} was chosen with the cursor and told "${did}" from its menu with a square beside it: a unit had moved or been hurt.`)
+        : unit && did
+          ? failed(P, asked[1], `${unit.name} was chosen with the cursor, told "${did}" from its menu and given each square beside it in turn: nothing moved and nobody was hurt.`)
+          : notJudged(P, asked[1], unit ? `${unit.name} was chosen with the cursor and no menu with an order to move or attack came: the script does not know how this game takes its orders.` : 'The side whose turn it is has no unit the script can find.'),
+    );
+    // (Whether the turn ever went to another side: that tells a turn the script could not end from one that never came back.)
+    let passedOn = false;
+    takeTurns(
+      g,
+      60,
+      () => {
+        const now = g.rt.kit.turns;
+        if (now && now.teams[now.index].tag !== mine) passedOn = true;
+        return (now?.number ?? round) > round;
+      },
+      'wait',
+    );
     const again = (g.rt.kit.turns?.number ?? round) > round;
     const foes = g.things().filter((e) => e.health && !e.tags.includes(mine)).map((e) => `${Math.round(e.x)},${Math.round(e.y)}`).join(' ');
-    out.push(judged(P, asked[2], again, again ? `Round ${g.rt.kit.turns?.number} began${foes !== foesWas ? '; the other side had moved meanwhile' : ''}.` : 'In 60 s of the script taking its turns, no second round began.'));
+    out.push(
+      again
+        ? passed(P, asked[2], `Round ${g.rt.kit.turns?.number} began${foes !== foesWas ? '; the other side had moved meanwhile' : ''}.`)
+        : passedOn
+          ? failed(P, asked[2], 'The turn went to the other side, and in 60 s the player\'s turn did not come again.')
+          : notJudged(P, asked[2], 'In 60 s the script did not get the player\'s side\'s turn finished (it found no order to wait or end the turn), so the other side\'s turn never came to be seen.'),
+    );
     return out;
   });
 }
@@ -693,13 +764,21 @@ export function rolePlaying(ctx: PlayCtx): Check[] {
       g.hold();
     }
     const battle = inBattle();
-    const out = [judged(P, asked[0], battle, battle ? `Walking into ${met || 'a thing on the map'}, the game went to ${g.level !== map ? `"${g.level}"` : 'a battle'}. (The character was set beside it; the map's layout is not judged.)` : `Walking into each kind of thing on the map (${list([...kinds.values()].map((e) => e.name))}), nothing began.`)];
+    const allTried = kinds.size <= 6;
+    const out = [
+      battle
+        ? passed(P, asked[0], `Walking into ${met || 'a thing on the map'}, the game went to ${g.level !== map ? `"${g.level}"` : 'a battle'}. (The character was set beside it; the map's layout is not judged.)`)
+        : allTried
+          ? failed(P, asked[0], `Walking into each kind of thing on the map (${list([...kinds.values()].map((e) => e.name))}), nothing began.`)
+          : notJudged(P, asked[0], `Six of the ${kinds.size} kinds of thing on the map were walked into and nothing began; the others were not tried.`),
+    ];
     if (!battle) return [...out, ...asked.slice(1).map((a) => notJudged(P, a, 'No battle began.'))];
     g.wait(1);
     const health = () => g.things().filter((e) => e.health).reduce((n, e) => n + e.health!.current, 0);
     const was = health();
     takeTurns(g, 25, () => health() < was);
-    out.push(judged(P, asked[1], health() < was, health() < was ? 'After a command from the menu, health in the battle had gone down.' : 'In 25 s of choosing commands, nobody in the battle lost health.'));
+    const ordered = !!g.menu() || !!g.cursor() || health() < was;
+    out.push(health() < was ? passed(P, asked[1], 'After a command from the menu, health in the battle had gone down.') : ordered ? failed(P, asked[1], 'In 25 s of choosing commands from the battle\'s menu, nobody in the battle lost health.') : notJudged(P, asked[1], 'No menu or cursor of the engine\'s came up in the battle, so the script had no way to give a command.'));
     takeTurns(g, 90, () => g.level === map && !g.rt.kit.turns);
     out.push(g.level === map && !g.rt.kit.turns ? passed(P, asked[2], `Back on "${map}" after ${g.seconds.toFixed(0)} s.`) : notJudged(P, asked[2], 'The battle was not over in 90 s of a script choosing its commands.'));
     return out;
@@ -727,7 +806,7 @@ export function vehicleCanBeTaken(ctx: PlayCtx): Check[] {
   return run(ctx, (g) => {
     begin(g);
     const who = g.steered()[0];
-    if (!who) return [failed(P, what, 'No steered character.')];
+    if (!who) return [notJudged(P, what, 'No character is steered by a movement model, so the script has nothing to set there.')];
     const speed = () => {
       const x = who.x;
       const y = who.y;
@@ -762,7 +841,9 @@ export function vehicleCanBeTaken(ctx: PlayCtx): Check[] {
       g.tap('interact', 0.05, 0.3);
     }
     if (!movers.size) return [notJudged(P, what, 'Nothing but the character moves or has a script: no vehicle to try.')];
-    return [judged(P, what, best.speed > onFoot * 1.3, `On foot ${Math.round(onFoot)} px/s. Set beside each kind of thing that goes about (${movers.size}) and pressing the use key: fastest after ${best.name}, ${Math.round(best.speed)} px/s. (The character was set beside each.)`)];
+    const how = `On foot ${Math.round(onFoot)} px/s. Set beside each kind of thing that goes about (${movers.size}) and pressing the use key: fastest after ${best.name}, ${Math.round(best.speed)} px/s. (The character was set beside each.)`;
+    // (Where to stand to get in is the script's guess: finding no vehicle this way is not seeing that there is none.)
+    return [best.speed > onFoot * 1.3 ? passed(P, what, how) : notJudged(P, what, `${how} Nothing made it faster; where the script stood the character may not be where this game lets one get in.`)];
   });
 }
 
@@ -772,9 +853,9 @@ export function vehicleCanBeTaken(ctx: PlayCtx): Check[] {
 export function pinball(ctx: PlayCtx): Check[] {
   const out: Check[] = [];
   const asked = {
-    launch: 'A key sends the ball up into the table (the plunger)',
+    launch: 'Space, held and let go, sends the ball up into the table (the plunger)',
     bounce: 'The ball comes off what it hits with speed (it does not stop dead)',
-    swings: 'A key swings a flipper',
+    swings: 'The left and right arrow keys swing the flippers',
     thrown: 'A ball lying on a flipper is thrown when the flipper swings',
     arm: 'The flipper throws as a turning arm does: hardly at the end it turns about, hardest at its tip',
     touch: 'The flipper throws only a ball it touches (a ball clear of it is left alone)',
@@ -786,7 +867,9 @@ export function pinball(ctx: PlayCtx): Check[] {
   let launch: Action | null = null;
   let ballKey = '';
   let rise = 0;
-  for (const key of ['jump', 'down', 'fire', 'interact', 'up', 'special'] as Action[]) {
+  // (The request says Space launches, and the left and right arrow keys are the flippers.)
+  const space = actionOf(ctx, 'Space', 'jump');
+  for (const key of [...new Set([space, 'jump', 'down', 'fire', 'interact', 'up', 'special'])] as Action[]) {
     const t = twin(
       ctx,
       begin,
@@ -805,7 +888,7 @@ export function pinball(ctx: PlayCtx): Check[] {
       break;
     }
   }
-  out.push(judged(P, asked.launch, !!launch, launch ? `Holding ${launch} for a second and letting go sent a thing ${px(rise)} up that stays put without it.` : 'No key (jump, down, fire, interact, up, special) sent anything up the table.'));
+  out.push(judged(P, asked.launch, launch === space, launch === space ? `Holding ${launch} for a second and letting go sent a thing ${px(rise)} up that stays put without it.` : launch ? `Space did not launch the ball; holding the ${launch} key for a second and letting go sent a thing ${px(rise)} up.` : 'Space was held for a second and let go, and nothing went up the table (nor with down, fire, interact, up or special).'));
   if (!launch) return [...out, ...Object.values(asked).slice(1).map((a) => notJudged(P, a, 'No ball could be launched, so nothing was seen of it.'))];
   const ballOf = (g: Played) => sight(g).things.get(ballKey)?.e;
   const shoot = (g: Played) => {
@@ -834,11 +917,15 @@ export function pinball(ctx: PlayCtx): Check[] {
 
   // Flippers: things a key turns or moves that are not the ball.
   const flippers: { key: Action; thing: string }[] = [];
-  for (const key of ['left', 'right', 'interact', 'fire'] as Action[]) {
+  const arrowKeys = [actionOf(ctx, 'ArrowLeft', 'left'), actionOf(ctx, 'ArrowRight', 'right')];
+  for (const key of [...new Set([...arrowKeys, 'interact', 'fire'])] as Action[]) {
     const t = twin(ctx, begin, (g) => (g.hold(key), g.wait(0.2)), 0);
     for (const m of t.caused.moved) if (m.b.key !== ballKey && (Math.abs(m.turned) > 5 || Math.hypot(m.dx, m.dy) > 4)) flippers.push({ key, thing: m.b.key });
   }
-  out.push(judged(P, asked.swings, flippers.length > 0, flippers.length ? `${list(flippers.map((f) => `${f.key} turns or moves a thing`))}.` : 'No key (left, right, interact, fire) turned or moved anything but the ball.'));
+  const byArrow = flippers.filter((f) => arrowKeys.includes(f.key));
+  out.push(judged(P, asked.swings, byArrow.length > 0, byArrow.length ? `${list(byArrow.map((f) => `${f.key} turns or moves a thing`))}.` : flippers.length ? `The left and right arrow keys turned or moved nothing; ${list(flippers.map((f) => f.key))} did.` : 'The left and right arrow keys were held, and nothing but the ball turned or moved (nor with interact or fire).'));
+  // (The flipper tried in what follows: one the arrow keys swing, if there is one.)
+  if (byArrow.length) flippers.splice(0, flippers.length, ...byArrow);
   if (!flippers.length) out.push(notJudged(P, asked.thrown, 'No flipper was found.'), notJudged(P, asked.arm, 'No flipper was found.'), notJudged(P, asked.touch, 'No flipper was found.'));
   else {
     const f = flippers[0];
@@ -945,7 +1032,7 @@ export function cardGame(ctx: PlayCtx, handAsked: number, beyond: number): Check
     hand: `The player's hand is shown as cards, ${handAsked} to begin with`,
     play: 'A card that fits can be played, and leaves the hand',
     refuse: 'A card that does not fit is refused, and the game says so',
-    draw: 'Drawing adds a card to the hand',
+    draw: 'D draws a card: one more in the hand',
     big: `The hand can hold more than ${handAsked} cards (drawn up to ${beyond})`,
     computer: 'The computer plays in its turn, by itself',
     end: 'A hand emptied ends the game',
@@ -956,8 +1043,9 @@ export function cardGame(ctx: PlayCtx, handAsked: number, beyond: number): Check
     g.wait(0.6);
   };
   const first = run(ctx, (g) => (lead(g), cardsShown(g)));
-  out.push(first ? judged(P, asked.hand, first.n === handAsked, `${first.n} cards of the same shape (${first.size} px) are drawn.`) : failed(P, asked.hand, 'No three things of one card shape (taller than wide) are drawn on the screen.'));
-  if (!first) return [...out, ...Object.values(asked).slice(1).map((a) => notJudged(P, a, 'The hand could not be found on the screen, so what happens to it cannot be read.'))];
+  // (A hand the script cannot find is not a hand that is not there: cards may be drawn in a way it does not know.)
+  if (!first) return Object.values(asked).map((a) => notJudged(P, a, 'The script found no hand on the screen: no three things of one card shape (taller than wide) are drawn. The cards may be shown in a way the script does not recognise, so nothing about the hand is judged.'));
+  out.push(judged(P, asked.hand, first.n === handAsked, `${first.n} cards of the same shape (${first.size} px) are drawn.`));
 
   /** What a sequence of keys does to the number of cards shown, against the same time with no key (and whether the text shown differs). */
   const count = (keys: Action[], moves: number): { acted: number; idle: number; said: boolean } => {
@@ -992,6 +1080,13 @@ export function cardGame(ctx: PlayCtx, handAsked: number, beyond: number): Check
   let playAt = 0;
   let drawKeys: Action[] | null = null;
   let refused: { at: number; said: boolean } | null = null;
+  // (The request says D draws a card: that key first, and it is the requirement.)
+  const dKey = actionOf(ctx, 'KeyD', 'right');
+  const dDraws = (() => {
+    const c = count([dKey], 0);
+    return c.acted === c.idle + 1;
+  })();
+  if (dDraws) drawKeys = [dKey];
   for (const keys of [...single, ...pairs]) {
     if (!drawKeys) {
       const c = count(keys, 0);
@@ -1010,11 +1105,12 @@ export function cardGame(ctx: PlayCtx, handAsked: number, beyond: number): Check
       } else if (playKeys && c.acted === c.idle && !refused) refused = { at, said: c.said };
     }
   }
-  out.push(judged(P, asked.play, !!playKeys, playKeys ? `With the pointer on card ${playAt + 1}, ${playKeys.join(' then ')} left one card fewer in the hand than the same moment without.` : `No key or pair of keys, on any of the ${first.n} cards, left one card fewer in the hand.`));
+  // (The request does not say which key plays the chosen card: the script looks for a way. None found is not judged.)
+  out.push(playKeys ? passed(P, asked.play, `With the pointer on card ${playAt + 1}, ${playKeys.join(' then ')} left one card fewer in the hand than the same moment without.`) : notJudged(P, asked.play, `The request does not say how a chosen card is played. None of the ways the script tried (each key, each pair of action keys, and choose–to the pile–lay), on any of the ${first.n} cards, left one card fewer in the hand; there may be a way it did not try.`));
   if (!playKeys) out.push(notJudged(P, asked.refuse, 'No card could be played, so a card that does not fit cannot be told from a key that does nothing.'));
   else if (!refused) out.push(notJudged(P, asked.refuse, 'Every card in the hand could be played at the first turn: none was there to be refused.'));
   else out.push(judged(P, asked.refuse, refused.said, refused.said ? `Card ${refused.at + 1} stayed in the hand and the text on the screen changed.` : `Card ${refused.at + 1} stayed in the hand, and nothing written on the screen changed to say why.`));
-  out.push(judged(P, asked.draw, !!drawKeys, drawKeys ? `${drawKeys.join(' then ')} put one card more in the hand than the same moment without.` : 'No key or pair of keys put one card more in the hand.'));
+  out.push(judged(P, asked.draw, dDraws, dDraws ? `D (the ${dKey} key) put one card more in the hand than the same moment without.` : drawKeys ? `D (the ${dKey} key) added no card; ${drawKeys.join(' then ')} did.` : `D (the ${dKey} key) was pressed at the player's first turn and the hand had no card more than without it (nor did any other key or pair of keys tried add one).`));
 
   // A hand bigger than it began: draw, and wait out the computer, until `beyond` cards are shown or twenty draws are made.
   {
@@ -1023,7 +1119,7 @@ export function cardGame(ctx: PlayCtx, handAsked: number, beyond: number): Check
       let most = cardsShown(g)?.n ?? 0;
       let draws = 0;
       // (No key found that draws: every key in turn, in case drawing is only allowed at some moment.)
-      const ways: Action[][] = drawKeys ? [drawKeys] : single;
+      const ways: Action[][] = drawKeys ? [drawKeys] : [[dKey], ...single];
       for (; draws < 24 && most < beyond && !g.stopped; draws++) {
         ways[draws % ways.length].forEach((k) => g.tap(k, 0.05, 0.25));
         g.wait(drawKeys ? 2.5 : 1);
@@ -1038,7 +1134,7 @@ export function cardGame(ctx: PlayCtx, handAsked: number, beyond: number): Check
         grown.most >= beyond,
         grown.most >= beyond
           ? `After ${grown.draws} draws the hand showed ${grown.most} cards.`
-          : `${drawKeys ? `After ${grown.draws} draws, each followed by 2.5 s for the computer,` : `No key was found that draws; after ${grown.draws} presses of every key in turn`} the hand never showed more than ${grown.most} cards (${beyond} asked). The screen then read: ${grown.texts.map((x) => `"${x}"`).join(', ')}.`,
+          : `${drawKeys ? `After ${grown.draws} draws, each followed by 2.5 s for the computer,` : `D draws nothing and no other key was found that does; after ${grown.draws} presses of D and every other key in turn`} the hand never showed more than ${grown.most} cards (${beyond} asked). The screen then read: ${grown.texts.map((x) => `"${x}"`).join(', ')}.`,
       ),
     );
   }

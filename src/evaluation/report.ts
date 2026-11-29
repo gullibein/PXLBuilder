@@ -19,6 +19,9 @@ export interface Spent {
   usd: number | null;
   seconds: number | null;
   model: string | null;
+  /** Requests whose cost could not be known, and the most they can have cost (they are not in `usd`). */
+  unknownRequests?: number;
+  unknownAtMostUsd?: number;
 }
 
 export interface CaseReport {
@@ -47,6 +50,8 @@ export interface Given {
   seed?: number;
   /** How many of the case's follow-up requests were made (their checks are run on the game as it is after them). */
   followUps?: number;
+  /** How many of the case's requests were made in all (default: none for a game given alone; one and the follow-ups when how it was made is known). */
+  requestsMade?: number;
 }
 
 let partsNow: { registry: ComponentRegistry; parts: EnginePart[] } | null = null;
@@ -58,7 +63,9 @@ export function partsOf(registry: ComponentRegistry): EnginePart[] {
 
 /** Judges a game as the answer to a case. */
 export function evaluate(c: EvalCase, project: Project, registry: ComponentRegistry, given: Given): CaseReport {
-  const ctx: CaseCtx = { project, registry, seed: given.seed ?? 1, before: given.before, operations: given.operations };
+  const followUpsMade = Math.min(c.followUps.length, given.followUps ?? 0);
+  const requestsMade = given.requestsMade ?? (given.built ? 1 + followUpsMade : 0);
+  const ctx: CaseCtx = { project, registry, seed: given.seed ?? 1, before: given.before, operations: given.operations, requestsMade };
   const checks: Check[] = [...(given.built ?? [notJudged('built', 'The request ended with the game applied, whole', 'Only the game was given, not how it was made.')])];
   const guard = (layer: Layer, what: string, fn: () => Check[]) => {
     try {
@@ -81,7 +88,11 @@ export function evaluate(c: EvalCase, project: Project, registry: ComponentRegis
   }
   guard('runs', 'Runs', () => runsChecks(ctx, c.runs));
   guard('plays', 'Plays', () => c.plays(ctx));
-  for (const f of c.followUps.slice(0, given.followUps ?? 0)) guard('plays', `After "${f.prompt}"`, () => f.plays(ctx));
+  c.followUps.forEach((f, i) => {
+    if (i < followUpsMade) guard('plays', `After "${f.prompt}"`, () => f.plays(ctx));
+    // (A requirement that was never exercised is not judged: neither passed nor failed.)
+    else checks.push(notJudged('plays', f.what, `The follow-up request "${f.prompt}" was not made, so what it asks for was not tried.`));
+  });
   guard('load', 'Size and load', () => loadChecks(ctx));
   const missing = partsOf(registry).filter((p) => c.needs.includes(p.id) && !p.has);
   const layers = Object.fromEntries(LAYERS.map((l) => [l.id, layerResult(checks, l.id)])) as Record<Layer, LayerResult>;
@@ -89,7 +100,11 @@ export function evaluate(c: EvalCase, project: Project, registry: ComponentRegis
 }
 
 const MARK: Record<LayerResult, string> = { pass: 'pass', fail: 'FAIL', uncertain: 'uncertain', 'not judged': 'not judged' };
-const money = (s: Spent | null) => (s?.usd == null ? (s ? 'unknown' : '') : `$${s.usd.toFixed(2)}`);
+const money = (s: Spent | null) => {
+  if (!s) return '';
+  const unknown = s.unknownRequests ? `at most $${(s.unknownAtMostUsd ?? 0).toFixed(2)} unknown (${s.unknownRequests} request${s.unknownRequests === 1 ? '' : 's'})` : '';
+  return s.usd == null ? unknown || 'unknown' : `$${s.usd.toFixed(2)}${unknown ? ` + ${unknown}` : ''}`;
+};
 const count = (n: number | null | undefined) => (n == null ? '' : n.toLocaleString('en'));
 
 /** The report as text (Markdown): the table, then each case's checks. */
@@ -103,14 +118,17 @@ export function reportText(reports: readonly CaseReport[], title = 'Evaluation')
     );
   }
   const total = reports.reduce((n, r) => n + (r.spent?.usd ?? 0), 0);
+  const unknownMost = reports.reduce((n, r) => n + (r.spent?.unknownAtMostUsd ?? 0), 0);
+  const spentLine = total || unknownMost ? ` Spent: $${total.toFixed(2)}${unknownMost ? `, and at most $${unknownMost.toFixed(2)} more whose cost is not known` : ''}.` : '';
   const of = (o: Outcome) => reports.filter((r) => r.outcome === o).length;
-  lines.push('', `${reports.length} cases: ${of('success')} success, ${of('approximation')} approximation (plays by a script standing in for an engine part that is missing), ${of('uncertain')} uncertain (nothing failed, something was not judged), ${of('failed')} failed.${total ? ` Spent: $${total.toFixed(2)}.` : ''}`, '');
+  lines.push('', `${reports.length} case${reports.length === 1 ? '' : 's'}: ${of('success')} success, ${of('approximation')} approximation (plays by a script standing in for an engine part that is missing), ${of('uncertain')} uncertain (nothing failed, something was not judged), ${of('failed')} failed.${spentLine}`, '');
   for (const r of reports) {
     lines.push(`## ${r.number}. ${r.title}: ${r.outcome}`, '', `From: ${r.source}.`, '');
     if (r.playedInstead) lines.push(`Runs, Plays and Size and load are of the level "${r.playedInstead}", where the game asked for is. Play does not start it (see Shape).`, '');
     for (const l of LAYERS) {
       const mine = r.checks.filter((c) => c.layer === l.id);
-      lines.push(`**${l.name}: ${MARK[r.layers[l.id]]}**`, '');
+      const judgedN = mine.filter((c) => c.verdict !== 'not judged').length;
+      lines.push(`**${l.name}: ${MARK[r.layers[l.id]]}**${mine.length && judgedN < mine.length ? ` (${judgedN} of ${mine.length} checks judged)` : ''}`, '');
       for (const c of mine) lines.push(`- ${c.verdict === 'pass' ? 'pass' : c.verdict === 'fail' ? 'FAIL' : 'not judged'}: ${c.what}.${c.why ? ` ${c.why}` : ''}`);
       if (!mine.length) lines.push('- (no check)');
       lines.push('');

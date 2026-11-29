@@ -8,9 +8,10 @@ import { describe, expect, it } from 'vitest';
 import { createBuiltinRegistry } from '../core/components/builtin';
 import { setScript } from '../core/script/mutations';
 import type { Project } from '../core/types';
-import { CASES, caseById, gameWithABrokenBridge } from './cases';
+import { readFileSync } from 'node:fs';
+import { CARD_EN_PARTS, CARD_IS_PARTS, CASES, caseById, gameWithABrokenBridge } from './cases';
 import { engineParts } from './engineParts';
-import { evaluate, reportText, type CaseReport } from './report';
+import { evaluate, partsOf, reportText, type CaseReport } from './report';
 import { STAND_INS } from './standIns';
 import { failed, layerResult, notJudged, outcomeOf, passed, type Check } from './verdict';
 
@@ -76,15 +77,40 @@ describe('the cases', () => {
     expect(new Set(CASES.map((c) => c.id)).size).toBe(19);
     const [en, is] = [caseById('cards-en'), caseById('cards-is')];
     expect([en.language, is.language]).toEqual(['en', 'is']);
-    expect({ ...en, id: 0, title: 0, language: 0, prompt: 0, plays: 0 }).toEqual({ ...is, id: 0, title: 0, language: 0, prompt: 0, plays: 0 });
-    // The same requirements, sentence for sentence (eight each), with the numbers and the keys the same.
-    expect(en.prompt.split(/(?<=[.!?]) /).length).toBe(is.prompt.split(/(?<=[.!?]) /).length);
+    const but = { id: 0, title: 0, language: 0, prompt: 0, promptParts: 0, plays: 0 };
+    expect({ ...en, ...but }).toEqual({ ...is, ...but });
+    // The same requirements, part for part (eight each), with the numbers and the keys the same.
+    expect(en.promptParts).toHaveLength(is.promptParts!.length);
     for (const p of [en.prompt, is.prompt]) {
       expect(p).toMatch(/\b7\b/);
       expect(p).toMatch(/\bD\b/);
+      expect(p).toMatch(/\bP\b/);
+      expect(p.split('\n')).toHaveLength(8);
     }
     // The first live run proposed: eight kinds, the card game in both languages.
     expect(CASES.filter((c) => c.firstRun).map((c) => c.id)).toEqual(['platformer', 'falling-blocks', 'shooter', 'chess', 'tactics', 'city', 'pinball', 'cards-en', 'cards-is']);
+  });
+
+  it('the Icelandic card request: the user\'s own words wherever they typed them (found word for word in the saved build), the rest labelled as written for the case', () => {
+    const saved = JSON.parse(readFileSync('docs/builds/card-game.with-history.pxlproj.json', 'utf8')) as { diagnostics: { earlierRequests: { request: string }[] } };
+    const typed = saved.diagnostics.earlierRequests.map((r) => r.request);
+    expect(typed).toHaveLength(8);
+    const originals = CARD_IS_PARTS.filter((p) => p.origin === 'original');
+    expect(originals.map((p) => p.request)).toEqual([2, 4, 8, 7]);
+    // Exactly as typed, capitals, punctuation and slips included ("7 spila").
+    for (const p of originals) expect(typed[p.request! - 1], p.text).toContain(p.text);
+    expect(originals[2].text).toContain('BYRJA með 7 spila á hendi');
+    // What is not the user's own says so, and why.
+    const written = CARD_IS_PARTS.filter((p) => p.origin === 'reconstructed');
+    expect(written).toHaveLength(4);
+    for (const p of written) {
+      expect(p.why!.length).toBeGreaterThan(30);
+      expect(typed.some((t) => t.includes(p.text))).toBe(false);
+    }
+    // The English is the Icelandic part for part: every part a translation, none of its own.
+    expect(CARD_EN_PARTS.map((p) => p.origin)).toEqual(Array(8).fill('translation'));
+    const marks = (t: string) => [/\b7\b/.test(t), /\bD\b/.test(t), /\bP\b/.test(t), /[“"]/.test(t), /!!/.test(t), /\(/.test(t)];
+    CARD_IS_PARTS.forEach((p, i) => expect(marks(CARD_EN_PARTS[i].text), `part ${i + 1}`).toEqual(marks(p.text)));
   });
 
   it('a game is asked for by what it does, never by the name of one that exists (chess is nobody\'s)', () => {
@@ -123,7 +149,7 @@ describe('each case on a game standing in for a model\'s answer', () => {
 
   it('the regression falling-pairs game has no key that turns the pair: that one check fails, and nothing else', () => {
     const r = judge('falling-pairs');
-    expect(not(r, 'fail')).toEqual(['A key turns the falling piece']);
+    expect(not(r, 'fail')).toEqual(['The up key turns the falling piece']);
     expect(r.outcome).toBe('failed');
   }, 120_000);
 
@@ -138,7 +164,7 @@ describe('each case on a game standing in for a model\'s answer', () => {
 
   it('the pinball table a model built: the ball is launched, bounces and scores, the flippers throw it; but they throw as a script does, not as a turning arm, and four engine parts are missing', () => {
     const r = judge('pinball');
-    for (const what of [/sends the ball up/, /comes off what it hits/, /swings a flipper/, /thrown when the flipper swings/, /only a ball it touches/, /score shown goes up/, /costs a ball/, /says it is over/]) expect(verdictOf(r, what), said(r)).toBe('pass');
+    for (const what of [/sends the ball up/, /comes off what it hits/, /swing the flippers/, /thrown when the flipper swings/, /only a ball it touches/, /score shown goes up/, /costs a ball/, /says it is over/]) expect(verdictOf(r, what), said(r)).toBe('pass');
     expect(not(r, 'fail')).toEqual(['The flipper throws as a turning arm does: hardly at the end it turns about, hardest at its tip']);
     expect(r.missing.map((m) => m.id)).toEqual(['bounce', 'round_bodies', 'turning_solids', 'solids_strike']);
     expect(r.outcome).toBe('failed');
@@ -151,7 +177,7 @@ describe('each case on a game standing in for a model\'s answer', () => {
       for (const o of d.definitions) if (/flipper/i.test(o.name)) o.scripts = [];
     });
     const r = judge('pinball', broken);
-    expect(verdictOf(r, /swings a flipper/)).toBe('fail');
+    expect(verdictOf(r, /swing the flippers/)).toBe('fail');
     expect(verdictOf(r, /thrown when the flipper swings/)).toBe('not judged');
     expect(verdictOf(r, /sends the ball up/)).toBe('pass');
   }, 120_000);
@@ -167,7 +193,9 @@ describe('each case on a game standing in for a model\'s answer', () => {
       expect(verdictOf(r, /is refused, and the game says so/)).toBe('pass');
       expect(verdictOf(r, /computer plays in its turn/)).toBe('pass');
       // The known limit: nothing adds a card to the hand, and it never shows more than seven.
-      expect(verdictOf(r, /Drawing adds a card/)).toBe('fail');
+      // (The request names the key: D. The build maps D to an action of its own; pressing it adds no card.)
+      expect(verdictOf(r, /D draws a card/)).toBe('fail');
+      expect(r.checks.find((c) => /D draws a card/.test(c.what))!.why).toMatch(/D \(the fire key\) was pressed at the player's first turn and the hand had no card more/);
       expect(verdictOf(r, /can hold more than 7 cards/)).toBe('fail');
       expect(r.checks.find((c) => /more than 7 cards/.test(c.what))!.why).toMatch(/never showed more than 7 cards \(10 asked\)/);
       expect(not(r, 'not judged')).toEqual(['A hand emptied ends the game', 'Cards that skip a turn, turn the order round and make the next player draw two do so']);
@@ -184,7 +212,9 @@ describe('broken variants of sound games fail', () => {
     const p = STAND_INS.platformer.make(registry);
     const goal = p.definitions.find((d) => d.components.Goal)!;
     const r = judge('platformer', produce(p, (d) => void d.scenes.forEach((s) => void (s.entities = s.entities.filter((e) => e.definitionId !== goal.id)))));
+    // (Seen: nothing in the level can finish it. That is a failure, not a thing the script could not try.)
     expect(verdictOf(r, /Reaching the goal wins/)).toBe('fail');
+    expect(r.checks.find((c) => /Reaching the goal wins/.test(c.what))!.why).toMatch(/Nothing in the level can finish it/);
     expect(r.outcome).toBe('failed');
   }, 120_000);
 
@@ -193,7 +223,7 @@ describe('broken variants of sound games fail', () => {
       for (const o of d.definitions) delete o.components.CharacterController;
     }));
     expect(verdictOf(r, /Play starts the game that was asked for/)).toBe('fail');
-    expect(verdictOf(r, /Left and right move the character/)).toBe('fail');
+    expect(verdictOf(r, /arrow keys move something/)).toBe('fail');
   }, 120_000);
 
   it('a platformer of one level, where two were asked for', () => {
@@ -207,7 +237,8 @@ describe('broken variants of sound games fail', () => {
       for (const o of d.definitions) delete o.components.Dash;
     }));
     expect(verdictOf(r, /abilities asked for/)).toBe('fail');
-    expect(verdictOf(r, /dash key sends the character further/)).toBe('fail');
+    // (A dash made by a script would have a key the script cannot know: the play check is not judged; Shape is what fails.)
+    expect(verdictOf(r, /dash key sends the character further/)).toBe('not judged');
   }, 120_000);
 
   it('a shooter that cannot shoot', () => {
@@ -250,27 +281,102 @@ describe('broken variants of sound games fail', () => {
 });
 
 describe('the two edits to a given game', () => {
-  it('as given (nothing edited): the bridge holds nothing; edited by hand: the coin gold, the bridge solid, nothing else touched', () => {
-    const given = gameWithABrokenBridge(registry);
-    const untouched = judge('edits', given, { before: given, operations: [] });
-    expect(verdictOf(untouched, /bridge holds the player up/)).toBe('fail');
-    expect(verdictOf(untouched, /coin is gold/)).toBe('fail');
-    const coin = given.definitions.find((d) => d.name === 'Coin')!;
-    const edited = produce(given, (d) => {
-      const c = d.definitions.find((x) => x.id === coin.id)!;
-      c.components.Sprite = { ...c.components.Sprite, color: '#ffcc00' };
-      const b = d.definitions.find((x) => x.name === 'Bridge')!;
-      b.components.Collider = { ...b.components.Collider, isTrigger: false, oneWay: true };
-    });
-    const r = judge('edits', edited, { before: given, operations: [{ op: 'draw_sprite', target: 'definition', id: coin.id, palette: [{ key: 'G', color: '#ffcc00' }, { key: 'D', color: '#b8860b' }], rows: ['GD'] }] });
-    expect(verdictOf(r, /coin is gold/), said(r)).toBe('pass');
-    expect(verdictOf(r, /bridge holds the player up/), said(r)).toBe('pass');
-    // The coin made green, and the player changed along the way: both said.
+  const given = gameWithABrokenBridge(registry);
+  const coin = given.definitions.find((d) => d.name === 'Coin')!;
+  const edited = produce(given, (d) => {
+    const c = d.definitions.find((x) => x.id === coin.id)!;
+    c.components.Sprite = { ...c.components.Sprite, color: '#ffcc00' };
+    const b = d.definitions.find((x) => x.name === 'Bridge')!;
+    b.components.Collider = { ...b.components.Collider, isTrigger: false, oneWay: true };
+  });
+  const gold = [{ op: 'draw_sprite', target: 'definition', id: coin.id, palette: [{ key: 'G', color: '#ffcc00' }, { key: 'D', color: '#b8860b' }], rows: ['GD'] }];
+
+  it('before any edit is made nothing about the edits is judged: not passed, and not failed', () => {
+    const r = judge('edits', given, { before: given, operations: [] });
+    expect(verdictOf(r, /coin is gold/)).toBe('not judged');
+    expect(verdictOf(r, /bridge holds the player up/)).toBe('not judged');
+    expect(r.checks.find((c) => /coin is gold/.test(c.what))!.why).toMatch(/No edit has been made/);
+    expect(r.layers.plays).toBe('not judged');
+    expect(not(r, 'fail')).toEqual([]);
+    expect(r.outcome).toBe('uncertain');
+  }, 120_000);
+
+  it('after the first request only the coin is judged; after both, the bridge too', () => {
+    const one = judge('edits', edited, { before: given, operations: gold, requestsMade: 1 });
+    expect(verdictOf(one, /coin is gold/), said(one)).toBe('pass');
+    expect(verdictOf(one, /bridge holds the player up/)).toBe('not judged');
+    const both = judge('edits', edited, { before: given, operations: gold, requestsMade: 2, followUps: 1 });
+    expect(verdictOf(both, /coin is gold/), said(both)).toBe('pass');
+    expect(verdictOf(both, /bridge holds the player up/), said(both)).toBe('pass');
+  }, 120_000);
+
+  it('requests made and their work not done: failed, with what was seen', () => {
+    // Both requests "made", and the game is as it was given.
+    const nothing = judge('edits', given, { before: given, operations: [], requestsMade: 2, followUps: 1 });
+    expect(verdictOf(nothing, /coin is gold/)).toBe('fail');
+    expect(verdictOf(nothing, /bridge holds the player up/)).toBe('fail');
+    // The coin made gold, and the player changed along the way.
     const wrong = produce(edited, (d) => void (d.definitions.find((x) => x.name === 'Player')!.components.Health = { ...d.definitions.find((x) => x.name === 'Player')!.components.Health, max: 99 }));
-    expect(judge('edits', wrong, { before: given, operations: [] }).checks.find((c) => /coin is gold/.test(c.what))).toMatchObject({ verdict: 'fail', why: expect.stringMatching(/Changed besides the coin: Player/) });
-    const green = judge('edits', edited, { before: given, operations: [{ op: 'draw_sprite', id: coin.id, palette: [{ key: 'G', color: '#22aa44' }] }] });
+    expect(judge('edits', wrong, { before: given, operations: [], requestsMade: 1 }).checks.find((c) => /coin is gold/.test(c.what))).toMatchObject({ verdict: 'fail', why: expect.stringMatching(/Changed besides the coin: Player/) });
+    // The coin drawn green.
+    const green = judge('edits', edited, { before: given, operations: [{ op: 'draw_sprite', id: coin.id, palette: [{ key: 'G', color: '#22aa44' }] }], requestsMade: 1 });
     expect(verdictOf(green, /coin is gold/)).toBe('fail');
   }, 120_000);
+});
+
+describe('a missing engine part counts only against a case that needs it', () => {
+  it('all five parts are missing today; a tactics game with every layer passed is a success all the same, a pinball table is not', () => {
+    expect(partsOf(registry).filter((p) => !p.has)).toHaveLength(5);
+    const built = [passed('built', 'The request ended with the game applied, whole')];
+    const tactics = judge('tactics', undefined, { built });
+    expect(tactics.missing).toEqual([]);
+    expect(Object.values(tactics.layers), said(tactics)).toEqual(['pass', 'pass', 'pass', 'pass', 'pass']);
+    expect(tactics.outcome).toBe('success');
+    // No case but the two kinds that need parts names any.
+    expect(CASES.filter((c) => c.needs.length).map((c) => c.id)).toEqual(['pinball', 'cards-en', 'cards-is']);
+    for (const c of CASES) if (!c.needs.length) expect(judge(c.id === 'city' ? 'tactics' : 'tactics').missing, c.id).toEqual([]);
+    // The pinball table needs four of them: were every check passed, it would be an approximation, never a success.
+    const pinball = caseById('pinball');
+    expect(pinball.needs).toEqual(['bounce', 'round_bodies', 'turning_solids', 'solids_strike']);
+    expect(outcomeOf(tactics.checks, pinball.needs)).toBe('approximation');
+    // And a missing part the case does not need changes nothing: lists in scripts are no concern of a pinball table.
+    expect(pinball.needs).not.toContain('script_lists');
+  }, 120_000);
+});
+
+describe('what a script could not exercise is not judged: never passed, never failed', () => {
+  it('a game whose hand the script cannot find (a pinball table judged as a card game): nothing about the hand is judged', () => {
+    const r = judge('cards-en', STAND_INS.pinball.make(registry));
+    const plays = r.checks.filter((c) => c.layer === 'plays');
+    expect(plays).toHaveLength(8);
+    expect(plays.every((c) => c.verdict === 'not judged')).toBe(true);
+    expect(plays[0].why).toMatch(/The script found no hand on the screen/);
+    expect(r.layers.plays).toBe('not judged');
+    // (Shape cannot tell the two apart: a table and a card game both have nothing steered and their rules in scripts.)
+    expect(not(r, 'fail', 'plays')).toEqual([]);
+    expect(['uncertain', 'failed']).toContain(r.outcome);
+    expect(r.outcome).not.toBe('success');
+  }, 120_000);
+
+  it('a follow-up request that was not made leaves its requirement not judged, and the report counts what was judged', () => {
+    const r = judge('platformer');
+    expect(verdictOf(r, /second press of the jump key/)).toBe('not judged');
+    expect(r.layers.plays).toBe('uncertain');
+    expect(reportText([r])).toMatch(/\*\*Plays: uncertain\*\* \(\d+ of \d+ checks judged\)/);
+  }, 120_000);
+
+  it('a way the request does not name, looked for and not found, is not a failure; a key the request names, pressed to no effect, is', () => {
+    const cards = judge('cards-is');
+    // Named: "D to draw a card". Pressed; no card. Failed.
+    expect(verdictOf(cards, /D draws a card/)).toBe('fail');
+    // Not named: how a chosen card is laid. Found here by looking (so it passes); in a game where it is not found, it is not judged.
+    expect(verdictOf(cards, /can be played, and leaves the hand/)).toBe('pass');
+    const noRules = judge('cards-is', produce(STAND_INS['cards-is'].make(registry), (d) => {
+      for (const o of d.definitions) for (const sc of o.scripts ?? []) sc.handlers = sc.handlers.filter((h) => h.when.on !== 'key');
+    }));
+    expect(verdictOf(noRules, /can be played, and leaves the hand/)).toBe('not judged');
+    expect(noRules.checks.find((c) => /can be played/.test(c.what))!.why).toMatch(/does not say how a chosen card is played/);
+  }, 180_000);
 });
 
 describe('the report', () => {
