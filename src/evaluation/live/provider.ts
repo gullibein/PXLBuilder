@@ -13,11 +13,16 @@ import type { AIProvider } from '../../core/ai/provider';
 /** The quick model that thinks aloud before a build, as in the app. */
 const QUICK: ClaudeModel = 'claude-haiku-5-5';
 
-export function liveClaude(options: { apiKey: string; fetch: typeof fetch; model: ClaudeModel; fallback?: boolean }): AIProvider {
+/** Where a run's requests go, and the key with them: here and nowhere else, whatever the environment says. */
+export const SERVICE = 'https://api.anthropic.com';
+
+export function liveClaude(options: { apiKey: string; fetch: typeof fetch; model: ClaudeModel; fallback?: boolean; /** A rehearsal's stand-in on this machine. */ baseURL?: string }): AIProvider {
   const { model } = options;
   // (maxRetries 0: a request that fails is not sent again by the client. dangerouslyAllowBrowser: the same runner can
-  // be used from the app's page, where the key is the user's own, in their own browser.)
-  const client = new Anthropic({ apiKey: options.apiKey, fetch: options.fetch, maxRetries: 0, dangerouslyAllowBrowser: true });
+  // be used from the app's page, where the key is the user's own, in their own browser.
+  // baseURL is always said: the client would otherwise take one from the environment (ANTHROPIC_BASE_URL), and the
+  // key would go wherever that points.)
+  const client = new Anthropic({ apiKey: options.apiKey, baseURL: options.baseURL ?? SERVICE, fetch: options.fetch, maxRetries: 0, dangerouslyAllowBrowser: true });
   return {
     async thinkAloud(prompt, signal, onText) {
       const stream = client.messages.stream({ model: QUICK, max_tokens: 600, messages: [{ role: 'user', content: prompt }] }, { signal });

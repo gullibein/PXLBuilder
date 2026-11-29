@@ -1,5 +1,6 @@
 /**
- * The spending limit of a live run, as a guarantee and not an estimate (docs/engine-architecture-proposal.md §35).
+ * The spending limit of a live run (docs/engine-architecture-proposal.md §35, §36). What it guarantees is this
+ * arithmetic; how good the figure set aside for each request is, is the meter's business (meter.ts).
  *
  * Before a request is sent, the most it can possibly cost is set aside. A request whose maximum does not fit in what
  * is left is refused: it is never sent. While a request is in flight its maximum stays set aside, so two requests at
@@ -19,13 +20,28 @@ export const dollars = (millionths: number): number => millionths / MICRO;
 export interface Reservation {
   id: number;
   label: string;
-  /** The most the request can cost, in millionths of a dollar. */
+  /** What is set aside for the request, in millionths of a dollar. */
   max: number;
+  detail?: Detail;
+}
+
+/** The two figures worked out for a request before it is sent (meter.ts), and which of them was set aside. */
+export interface Detail {
+  by: 'limits' | 'contents';
+  /** By the service's own limits: the hard figure. */
+  limitsUsd: number;
+  /** By what the request holds: an estimate. */
+  contentsUsd: number;
+  /** The tokens in that the estimate allows. */
+  contentsTokens: number;
+  bytes: number;
 }
 
 export interface Entry {
   label: string;
+  /** What was set aside for it. */
   maxUsd: number;
+  detail?: Detail;
   /** What it cost; null: unknown (it counts at `maxUsd`). */
   usd: number | null;
   note: string;
@@ -88,7 +104,7 @@ export class Budget {
   }
 
   /** Sets a request's maximum aside, or refuses it. A refused request must not be sent. */
-  reserve(maxUsd: number, label: string): Reservation | Refusal {
+  reserve(maxUsd: number, label: string, detail?: Detail): Reservation | Refusal {
     const max = micro(maxUsd);
     const left = this.limit - this.committed();
     if (!(maxUsd >= 0) || !Number.isFinite(maxUsd) || max > left) {
@@ -102,7 +118,7 @@ export class Budget {
       this.refusals.push(refusal);
       return refusal;
     }
-    const r: Reservation = { id: this.nextId++, label, max };
+    const r: Reservation = { id: this.nextId++, label, max, ...(detail ? { detail } : {}) };
     this.held.set(r.id, r);
     return r;
   }
@@ -116,7 +132,7 @@ export class Budget {
     if (usd === null) this.unknown += r.max;
     else this.known += micro(usd);
     const over = usd !== null && micro(usd) > r.max;
-    this.entries.push({ label: r.label, maxUsd: dollars(r.max), usd, note: over ? `${note} (above the maximum worked out before it was sent: the bound was wrong)` : note, tokensIn: tokens.in, tokensOut: tokens.out });
+    this.entries.push({ label: r.label, maxUsd: dollars(r.max), ...(r.detail ? { detail: r.detail } : {}), usd, note: over ? `${note} (above what was set aside for it before it was sent: that figure was wrong)` : note, tokensIn: tokens.in, tokensOut: tokens.out });
   }
 
   /** In one line, for the report and the log. */

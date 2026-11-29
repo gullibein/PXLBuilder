@@ -4,8 +4,12 @@
  *
  *   node scripts/evaluate-live.mjs                              the plan for the first nine cases; nothing is sent
  *   node scripts/evaluate-live.mjs --cases=all --limit=60       the plan for all nineteen under another limit
+ *   node scripts/evaluate-live.mjs --rehearse                   the whole run against a stand-in on this machine:
+ *                                                               no model asked, no key needed, nothing spent
  *   node scripts/evaluate-live.mjs --limit=35 --go              the run (ANTHROPIC_API_KEY must be set)
  *   … --with-fallback                                           let another model answer after a refusal, as the app does
+ *   … --reserve=contents                                        set aside the estimate by a request's contents, not the
+ *                                                               most the service's limits allow (not a guarantee)
  *
  * The key is read from the environment and handed to the connection. It is never an argument (arguments are kept
  * in a shell's history and shown in process lists), and it is never printed or written.
@@ -16,7 +20,7 @@ import { isClaudeModel } from '../../core/ai/claude';
 import { componentRegistry } from '../../core/components/builtin';
 import { withoutKeys } from '../../editor/ai/diagnostics';
 import { CASES } from '../cases';
-import { liveClaude, realFetch } from './provider';
+import { liveClaude, realFetch, SERVICE } from './provider';
 import { planText, runLive, type LivePlan } from './run';
 
 const arg = (argv: string[], name: string): string | undefined => argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -35,31 +39,49 @@ export async function main(argv: string[], env: Record<string, string | undefine
     return 2;
   }
   const limit = Number(arg(argv, 'limit') ?? NaN);
-  const go = argv.includes('--go');
-  const plan: LivePlan = { caseIds, model, limitUsd: limit > 0 ? limit : 35, maxRequests: Number(arg(argv, 'max-requests') ?? 60), requestMinutes: 25, fallback: argv.includes('--with-fallback') };
+  const reserve = arg(argv, 'reserve') ?? 'limits';
+  if (reserve !== 'limits' && reserve !== 'contents') {
+    say(`--reserve is "limits" (the most the service's limits let a request cost; when not said) or "contents" (the estimate).`);
+    return 2;
+  }
+  // A rehearsal: the same run, asked of a stand-in on this machine (scripts/evaluate-live.mjs starts it).
+  const rehearsal = argv.includes('--rehearse');
+  const go = argv.includes('--go') || rehearsal;
+  const plan: LivePlan = { caseIds, model, limitUsd: limit > 0 ? limit : 35, maxRequests: Number(arg(argv, 'max-requests') ?? 60), requestMinutes: 25, fallback: argv.includes('--with-fallback'), reserve: reserve === 'contents' ? 'contents' : 'limits' };
   say(planText(plan));
   say('');
   if (!go) {
     say(`Nothing was sent.${limit > 0 ? '' : ' (No --limit was given: the plan above is shown for $35.)'} To run it: the same command with --limit=<dollars> --go, and ANTHROPIC_API_KEY set in the environment.`);
     return 0;
   }
-  if (!(limit > 0)) {
+  if (!(limit > 0) && !rehearsal) {
     say('Not started: a run needs --limit=<dollars>.');
     return 2;
   }
-  const apiKey = env.ANTHROPIC_API_KEY;
+  const standIn = rehearsal ? (env.PXL_REHEARSAL_URL ?? '') : null;
+  if (standIn !== null && !/^http:\/\/127\.0\.0\.1:\d+$/.test(standIn)) {
+    say('Not started: a rehearsal is started with node scripts/evaluate-live.mjs --rehearse, which runs its stand-in on this machine.');
+    return 2;
+  }
+  // (A rehearsal has no key: what it sends in a key's place is not one.)
+  const apiKey = standIn !== null ? 'rehearsal-no-key' : env.ANTHROPIC_API_KEY;
   if (!apiKey) {
     say('Not started: ANTHROPIC_API_KEY is not set in the environment.');
     return 2;
   }
+  if (standIn !== null) say(`A REHEARSAL. No model is asked: a stand-in on this machine (${standIn}) answers every request the same way, with made-up counts of what was used. No key is used and nothing is spent. The amounts below are arithmetic on those made-up counts; the cases are judged on games the stand-in did not build.`);
+  else {
+    say(`Requests, and the key with them, go to ${SERVICE} and nowhere else.`);
+    if (env.ANTHROPIC_BASE_URL && env.ANTHROPIC_BASE_URL.replace(/\/$/, '') !== SERVICE) say('(ANTHROPIC_BASE_URL is set in the environment to somewhere else. A run does not use it.)');
+  }
   // (Refuses inside the test runner.)
   const inner = realFetch();
-  const dir = join('docs', 'evaluation', 'runs', `${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}-${model}`);
+  const dir = join('docs', 'evaluation', 'runs', `${standIn !== null ? 'rehearsal-' : ''}${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}-${model}`);
   mkdirSync(dir, { recursive: true });
   say(`Started. Kept in ${dir}.`);
-  const result = await runLive(plan, { inner, connect: (metered) => liveClaude({ apiKey, fetch: metered, model, fallback: plan.fallback }) }, componentRegistry, { write: (name, text) => writeFileSync(join(dir, name), text), say });
+  const result = await runLive(plan, { inner, connect: (metered) => liveClaude({ apiKey, fetch: metered, model, fallback: plan.fallback, ...(standIn !== null ? { baseURL: standIn } : {}) }) }, componentRegistry, { write: (name, text) => writeFileSync(join(dir, name), name === 'report.md' && standIn !== null ? `> A REHEARSAL, not a run. No model was asked: a stand-in on this machine answered every request the same way, with\n> made-up counts of what was used. Nothing was spent, and the games below were not built by a model.\n\n${text}` : text), say });
   // (Searched for a key like everything else the run writes; none is ever in it.)
-  writeFileSync(join(dir, 'spending.json'), withoutKeys(JSON.stringify({ limitUsd: result.budget.limitUsd, knownUsd: result.budget.knownUsd, unknownRequests: result.budget.unknownRequests, unknownAtMostUsd: result.budget.unknownAtMostUsd, requests: result.budget.entries, notSent: result.budget.refusals }, null, 1)));
+  writeFileSync(join(dir, 'spending.json'), withoutKeys(JSON.stringify({ limitUsd: result.budget.limitUsd, setAside: plan.reserve, knownUsd: result.budget.knownUsd, unknownRequests: result.budget.unknownRequests, unknownAtMostUsd: result.budget.unknownAtMostUsd, requests: result.budget.entries, notSent: result.budget.refusals }, null, 1)));
   say('');
   say(`Done: ${result.cases.filter((c) => c.report).length} case${result.cases.filter((c) => c.report).length === 1 ? '' : 's'} judged, ${result.notRun.length} not run. ${result.budget.line()}. The report: ${join(dir, 'report.md')}`);
   return 0;

@@ -10,3 +10,5 @@ dist-player
 src/player/template.generated.ts
 src/core/export/runners.generated.ts
 !runner/dist
+# A rehearsal of the live evaluation run (no model asked): its files are not results.
+docs/evaluation/runs/rehearsal-*/

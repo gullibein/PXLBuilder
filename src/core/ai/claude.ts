@@ -23,10 +23,12 @@ export const MODEL = 'claude-opus-5-5';
 export const CLAUDE_MODELS = {
   'claude-opus-5-5': { name: 'Claude Opus 5.5', input: 4, output: 20, cacheRead: 0.2 },
   'claude-sonnet-5-5': { name: 'Claude Sonnet 5.5', input: 2, output: 10, cacheRead: 0.1 },
-  // (Prompts up to 100,000 tokens; beyond that Haiku costs 0.5 in and 2.5 out. The app only asks it for a few lines.
-  // Its cache-read price was not in the price list this was checked against: a tenth of input is kept, as before.)
-  'claude-haiku-5-5': { name: 'Claude Haiku 5.5', input: 0.1, output: 0.5, cacheRead: 0.01 },
+  // (Haiku is priced by the length of the prompt: one of over 100,000 tokens, cache reads and writes counted, pays
+  // the higher prices for the whole request. The app only asks it for a few lines.)
+  'claude-haiku-5-5': { name: 'Claude Haiku 5.5', input: 0.1, output: 0.5, cacheRead: 0.01, over: { tokens: 100_000, input: 0.5, output: 2.5, cacheRead: 0.05 } },
 } as const;
+/** A request run in the United States only (asked for, or the workspace's own setting) costs a tenth more in every part. */
+export const US_ONLY = 1.1;
 export type ClaudeModel = keyof typeof CLAUDE_MODELS;
 export const isClaudeModel = (m: unknown): m is ClaudeModel => typeof m === 'string' && m in CLAUDE_MODELS;
 
@@ -43,10 +45,15 @@ export interface ClaudeUsage {
 
 /**
  * The price of a request: normal input, cache writes (1.25× input for 5 minutes, 2× for an hour), cache reads
- * (each model's own price: a twentieth of input for Opus and Sonnet) and output (thinking included).
+ * (each model's own price: a twentieth of input for Opus and Sonnet) and output (thinking included); Haiku's higher
+ * prices for a long prompt; a tenth more where the service says the request ran in the United States only.
  */
-export function usageCost(model: string, u: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null; cache_creation?: { ephemeral_5m_input_tokens?: number; ephemeral_1h_input_tokens?: number } | null }): ClaudeUsage {
-  const price = isClaudeModel(model) ? CLAUDE_MODELS[model] : null;
+export function usageCost(model: string, u: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null; cache_creation?: { ephemeral_5m_input_tokens?: number; ephemeral_1h_input_tokens?: number } | null; inference_geo?: string | null }): ClaudeUsage {
+  const listed: { input: number; output: number; cacheRead: number; over?: { tokens: number; input: number; output: number; cacheRead: number } } | null = isClaudeModel(model) ? CLAUDE_MODELS[model] : null;
+  const prompt = u.input_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
+  const tier = listed?.over && prompt > listed.over.tokens ? listed.over : listed;
+  const geo = u.inference_geo === 'us' ? US_ONLY : 1;
+  const price = tier ? { input: tier.input * geo, output: tier.output * geo, cacheRead: tier.cacheRead * geo } : null;
   const write = u.cache_creation_input_tokens ?? 0;
   const write1h = u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
   const write5m = u.cache_creation ? (u.cache_creation.ephemeral_5m_input_tokens ?? 0) : write - write1h;

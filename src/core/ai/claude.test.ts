@@ -276,7 +276,14 @@ describe('the Claude call', () => {
     expect(u.cost).toBeCloseTo((1000 * 4 + 25000 * 8 + 5000 * 5 + 20000 * 0.2 + 2000 * 20) / 1e6, 10);
     // (Sonnet 5.5 reads from the cache at $0.10.)
     expect(usageCost('claude-sonnet-5-5', { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 1e6 }).cost).toBeCloseTo(0.1, 10);
-    expect(usageCost('claude-haiku-5-5', { input_tokens: 1e6, output_tokens: 1e6 }).cost).toBeCloseTo(0.6, 10);
+    expect(usageCost('claude-haiku-5-5', { input_tokens: 1e5, output_tokens: 1e6 }).cost).toBeCloseTo(0.01 + 0.5, 10);
+    // Haiku is priced by the length of the prompt: over 100,000 tokens (cache reads and writes counted), the whole
+    // request pays the higher prices.
+    expect(usageCost('claude-haiku-5-5', { input_tokens: 1e6, output_tokens: 1e6 }).cost).toBeCloseTo(0.5 + 2.5, 10);
+    expect(usageCost('claude-haiku-5-5', { input_tokens: 1, output_tokens: 0, cache_read_input_tokens: 1e5 }).cost).toBeCloseTo((0.5 + 1e5 * 0.05) / 1e6, 12);
+    // Run in the United States only (a workspace can be set so without the request asking): a tenth more, every part.
+    expect(usageCost('claude-opus-5-5', { input_tokens: 1e6, output_tokens: 1e6, inference_geo: 'us' }).cost).toBeCloseTo(24 * 1.1, 10);
+    expect(usageCost('claude-opus-5-5', { input_tokens: 1e6, output_tokens: 1e6, inference_geo: 'global' }).cost).toBeCloseTo(24, 10);
     expect(usageCost('some-other-model', { input_tokens: 1, output_tokens: 1 }).cost).toBeNull();
     // The answer carries it.
     const client = streaming({ beta: { messages: { parse: async () => ({ model: 'claude-opus-5-5', stop_reason: 'end_turn', parsed_output: answer, usage: { input_tokens: 10, output_tokens: 10 } }) } } });

@@ -4582,6 +4582,10 @@ And while a run lasts the ordinary way out to the network is shut: anything else
 
 ### 35.3 The six things asked to be shown
 
+*(Item 1 below, and §35.4, describe the maximum as it was first built. The review that followed found it rested on
+an allowance that is not a proven bound; §36 examines it, and the runner now sets aside a different figure. The
+other five items stand.)*
+
 **1. The most a request can cost is worked out before it is sent**, from the request itself:
 
 - *in:* no more tokens than the request has bytes (a token is never less than a byte of what is sent), plus
@@ -4630,6 +4634,8 @@ The form of the report, from a made-up run (no model, invented usage, one cost m
 sent and not sent), **Not run**, **Cut short**, and every request as charged.
 
 ### 35.4 What "hard ceiling" does and does not mean here
+
+*(Superseded by §36.3 and §36.7.)*
 
 It means: no request is sent that could take the run past the limit, by the rules above. It rests on three
 things, said so they can be checked:
@@ -4698,3 +4704,258 @@ twentieth of input for Opus and Sonnet 5.5, not a tenth. And the capacity test, 
 ceilings, failed once on time alone when the suite around it grew (12.6 ms against a ceiling of 8; alone it
 passes): a ceiling passed once is now measured once more and the lower of the two counts, so a real slowdown,
 over it both times, still fails. The ceilings themselves are as they were.
+
+## 36. The spending ceiling, examined: what is bounded, what was an estimate, and what the runner sets aside now (no request made to any model)
+
+The review of §35 accepted the runner in principle and asked one thing before a run: the 4,000-token allowance
+"is not a proven upper bound", so the limit must not be called a guaranteed ceiling while it rests on it. It
+asked four questions. This section answers them from the provider's documentation (read 2026-11-29; the
+sentences relied on are quoted in §36.8), says what was wrong, and describes what the runner does now.
+
+**In short.** The allowance was not the only thing in §35's maximum that could not be proven: there were four.
+A request's cost *can* be bounded without any of them, by the provider's own published limits instead of by
+counting what is in the request. That figure is $11.62 for a request to Claude Opus 5.5, against $5.14 by the
+old way of counting. The runner now works out both for every request, keeps them apart in the plan and the
+report, and sets the first aside unless told otherwise. With a $35 limit that leaves about $23.38 that can
+really be spent. No model has been asked.
+
+### 36.1 What was wrong with §35's maximum
+
+§35 took a request's tokens to be at most its bytes plus 4,000, and priced that. Four things in it could not be
+shown to hold:
+
+| | What §35 took | What the documentation says | So |
+| --- | --- | --- | --- |
+| 1 | The service adds at most 4,000 tokens around a request | It adds a prompt for tools (286 tokens for Opus 5.5: published), one for the reply format ("slightly higher" input: no size given), and one for thinking (no size given) | An allowance, as the review said. Probably ample; not provable |
+| 2 | A token is never less than a byte | How these models count tokens is not published. The counting endpoint is "an estimate" by its own page, and using it is a request to the service | Believable for text; cannot be checked from outside |
+| 3 | A picture's tokens are within its bytes | A picture counts by its size in pixels: up to 4,784 tokens, whatever its bytes. A flat picture of a few hundred bytes counts as thousands | Wrong for pictures. The nine cases send none; the app can |
+| 4 | Nothing but the request decides the price | A workspace can be set to run in the United States only, and then every part of every request costs a tenth more, with nothing in the request saying so | **§35's maximum was a tenth short in such a workspace.** This one was a real hole, not a loose estimate |
+
+Two smaller things were found on the way and are corrected: the quick model's higher prices for a long prompt
+were in the maximum but not in what a finished request was charged at; and the runner let through any field of
+a request, where some fields are charged for in ways no maximum here covers (§36.5).
+
+### 36.2 The four questions
+
+**1. Can the complete billable request be accounted for before sending?** What the app sends, yes, all of it:
+the instructions, the reply format, tools and messages are one text, and the meter reads that text exactly as it
+leaves, after the client has finished with it. What the provider adds to it, no: of three additions only one
+has a published size. So a maximum cannot be had by counting. It can be had another way (§36.3).
+
+**2. Are all the input billing categories included?** These are the ones a request for an answer can meet,
+from the price list, and what the runner does with each:
+
+| Category | Price (Opus 5.5, per million) | In the maximum | In what is charged afterwards |
+| --- | --- | --- | --- |
+| Input | $4 | Covered: the dearest category is used for all input | As reported |
+| Written to the five-minute cache | $5 (1.25 times) | Covered likewise | As reported |
+| Written to the one-hour cache | $8 (twice) | **This is the dearest, and the one used** | As reported |
+| Read from the cache | $0.20 | Covered | As reported |
+| Run in the United States only | a tenth more, on every category | **Included now** (it was not) | Read from the answer, which says where it ran |
+| The quick model, prompt over 100,000 tokens | $0.50 in, $2.50 out (five times) | The dearer prices are used | **Priced so now** (it was not) |
+| Fast answers | twice | Not priced: a request asking for it is not sent | |
+| Batches | half | Not used: only requests for an answer are sent | |
+| The priority tier | not on the price list | The documentation says it is not offered for Opus 5.5 | An answer that says it was served on it is of unknown cost |
+
+**3. Is the whole room for the answer set aside for every request?** Yes. The request's own `max_tokens` is
+priced in full at the output price: 128,000 tokens, $2.56, for the app's requests to Opus. The documentation:
+"`max_tokens` is a hard cap on total output for the request, thinking and response text combined. Claude never
+generates past it", and thinking is charged in full whatever of it is shown. A request with no `max_tokens` has
+no maximum and is not sent (tested).
+
+**4. Can any provider behaviour charge more than the maximum?** Everything found, and what is done about it:
+
+| Behaviour | What it could cost | What the runner does |
+| --- | --- | --- |
+| Adds prompts around the request | Tokens not in the request | Covered by the limits figure (§36.3); in the estimate, the allowance |
+| Counts tokens differently than assumed | More tokens than bytes | Covered by the limits figure; the estimate's assumption |
+| A workspace set to the United States only | A tenth more | In both figures |
+| Hands a refused request to another model | That model's prices | Not asked for (a run can be told to: then the figure rests on an assumption, and says so) |
+| A tool the service runs by itself (search, code) | The model asked again, each time charged; a search charged by the search | A request with one is not sent |
+| The service shortening or managing the conversation by itself | Further passes of the model | A request asking for it is not sent |
+| A request given up by us while it is being answered | "that request is still charged" | Counted at its figure, as unknown |
+| A request the service turns away with an error | Nothing: "Failed requests aren't charged" | Counted as nothing, and listed in the report to check against the invoice |
+| A price that has changed | Whatever the difference is | Not checkable in code: checked by a person on the day (§36.10) |
+| The service charging other than it reports | Unknowable | The invoice is the last word (§36.7) |
+
+### 36.3 The figure set aside now: by the service's own limits
+
+A request's cost is at most:
+
+- **in:** all the model takes at all, 1,000,000 tokens ("If the input alone already exceeds the model's context
+  window, the API returns a 400", and a request that fails is not charged), every one at the dearest input price
+  (written to the one-hour cache: $8);
+- **out:** its own `max_tokens`, at the output price;
+- **and a tenth more** on both, should the workspace run in the United States only.
+
+For Claude Opus 5.5 as the app asks it: (1,000,000 × $8 + 128,000 × $20) ÷ 1,000,000 × 1.1 = **$11.62**, the
+same for a request of ten bytes and one of two hundred thousand. For the quick model's few lines: **$1.10**.
+
+Nothing in this depends on how tokens are counted, on what the service adds, or on what the request holds. A
+test charges a request the very most these limits allow, and it comes to this figure and not a cent more.
+
+It is dear: more than twice the old figure, and ten to forty times what a request has really cost. That is the
+price of assuming nothing. **With a $35 limit the run sends a request to Opus only while $11.62 is left, so at
+most about $23.38 is really spent.** By the six builds on record (§33.6: $1.25 to $3.80 a new game) that is
+six to nine of the nine cases. Cases it does not reach are reported as not run.
+
+### 36.4 The estimate, kept apart
+
+The old way of counting is kept as a second figure, corrected (a picture at 4,784 tokens; the tenth more) and
+named for what it is: **the estimate by contents**. About $5.14 for a request of the size the app makes for a
+new game. The plan shows both. The report shows both for every request, with the one that was set aside in
+bold, and says whether the service ever counted more tokens into a request than the estimate allowed. After a
+first run that is evidence about the estimate, where today there is none: the six builds on record did not keep
+their requests' sizes beside the tokens counted.
+
+A run can be told to set the estimate aside instead (`--reserve=contents`). About $29.86 of a $35 limit can
+then be spent. The plan and the report then say in so many words that the limit is kept by an estimate and not
+guaranteed; the run stops at once if the service counts more than the estimate allowed (tested); and the plan
+says the most the limit could be passed by: $6.48 for each request in flight at that moment. **This is not
+proposed for the first run.**
+
+### 36.5 What is not sent at all
+
+A request is let through only if nothing in it can be charged for in a way neither figure covers. Not sent
+(each tested, with the network never reached):
+
+- anything but a request for an answer;
+- a model with no price here; a request with no limit on its answer;
+- a field the runner does not know (asking for fast answers, for a place to run, for a service tier, for tools
+  on other servers, for the service to manage the conversation, or anything new);
+- a tool the service runs by itself;
+- an early-access feature named in the request's headers, other than the one the app names, and that one only
+  with its field;
+- a part of a message of a kind with no price here (a document, say).
+
+The app's own request (its instructions, reply format, room for a long answer, and its reply tool when that is
+used) holds nothing that is refused: a test puts it through the real client and the meter.
+
+The request goes to the service's own address and nowhere else. The client would by itself take another address
+from the environment if one were named there, and send the key with it; the runner always names the address
+itself (tested).
+
+### 36.6 The safest arrangement that can be had
+
+Two ceilings, each covering what the other cannot:
+
+1. **The runner's**, as above: nothing is sent that could pass the limit by the provider's published limits
+   and prices.
+2. **The provider's own**, set by the account's owner before the run. Either of:
+   - a key made in a workspace of its own, with that workspace's monthly spend limit set to the amount. The
+     documentation: when it is reached "requests return HTTP 400". Two cautions from the same pages: "A spend
+     limit on the default workspace might not count or stop some usage in that workspace", so it should be a
+     workspace made for this; and how promptly the limit acts is not stated, so it is a second line and not a
+     reason to loosen the first;
+   - prepaid credit with automatic top-up off: "If you run out of credits, you can no longer call the API".
+
+A key made for the run in such a workspace, and deleted after it, also makes the provider's own record of that
+workspace's cost the run's cost, to set beside the report.
+
+### 36.7 What remains, plainly
+
+Nothing here is a mathematical guarantee of what the provider will charge, and no program on our side could be
+one. What the limit is: **a ceiling by the provider's published limits and prices.** It rests on these, and
+each is said in the plan before anything is sent:
+
+1. **The prices** in `core/ai/claude.ts` being the provider's on the day. Read against the price list on
+   2026-11-29, and they agreed, cache reads and the quick model's two price levels included. To be read again on
+   the day of the run.
+2. **The limits being enforced as published**: no more than 1,000,000 tokens taken in, no more than
+   `max_tokens` written.
+3. **A request turned away with an error not being charged.** The provider's billing page says so. The
+   request flow meets such answers in ordinary use (a reply format the model does not take is answered so, and
+   the flow tries the next), so they cannot be counted at their figure without ending every run early. Each is
+   listed in the report.
+4. **What the service reports as used being what it charges.** The report's costs are the service's own counts
+   at the prices above. The invoice is the last word.
+5. With the hand-over to another model switched on (it is off): that no dearer model answers.
+
+And three things the limit does not cover at all: a price list changed between the check and the run; charges
+that are not for requests; and anything the key is used for outside the run.
+
+### 36.8 What was read
+
+The provider's pages, 2026-11-29: pricing; prompt caching; token counting; context windows; tool use; structured
+outputs; vision; thinking; data residency; service tiers; rate limits; workspaces; errors; and the help page on
+paying for use. Sentences this section rests on:
+
+- Prices: "Claude Opus 5.5 | $4 / MTok | $5 / MTok | $8 / MTok | $0.20 / MTok | $20 / MTok" (input, five-minute
+  write, one-hour write, cache read, output). "Claude 4.6 and later models (except Claude Haiku 5.5) ... include
+  the full 1M token context window at standard pricing." "Claude Haiku 5.5 is priced by prompt length: a request
+  whose prompt is over 100,000 tokens pays higher prices. A request's prompt length counts all of its input
+  tokens, including cache reads and cache writes."
+- The window: "If the input alone already exceeds the model's context window, the API returns a 400
+  `invalid_request_error`". Input and `max_tokens` together over the window: "the API accepts the request. If
+  generation then reaches the context window limit, it stops".
+- Output: "`max_tokens` is a hard cap on total output for the request, thinking and response text combined.
+  Claude never generates past it." "You are billed for the full thinking process, not the thinking content
+  visible in the response."
+- Where it runs: "`default_inference_geo`: Sets the fallback geo when `inference_geo` is omitted from a
+  request." "US-only inference ... is priced at 1.1x the standard rate across all token pricing categories."
+  "The response `usage` object includes an `inference_geo` field indicating where inference ran."
+- Counting: "The token count is an estimate." Tools: 286 tokens for Opus 5.5. The reply format: "Your input
+  token count is slightly higher". Thinking: "the API automatically includes a specialized system prompt".
+  A picture: "⌈width / 28⌉ × ⌈height / 28⌉ visual tokens", at most 4,784.
+- Failures: "You're billed only for successful API calls and completed tasks. Failed requests aren't charged."
+  "If your client disconnects or times out in the middle of a request that was on track to succeed, that request
+  is still charged."
+- The provider's own limits: "When usage reaches a spend limit you set, requests return HTTP 400". "A spend
+  limit on the default workspace might not count or stop some usage in that workspace." "If you run out of
+  credits, you can no longer call the API or use the playground until you add more."
+
+The pages were read by a tool that returns their text; where a page was long its end came back as a summary, and
+the sentences on the reply format, the picture table and the workspace limit are from such summaries. They are
+worth a look by a person on the day, with the prices.
+
+### 36.9 A rehearsal, and what else changed
+
+**A rehearsal of the whole command.** Until now the command had only been run as far as showing its plan; a
+run's first real use would have been its first use at all. It now has a rehearsal:
+
+    node scripts/evaluate-live.mjs --rehearse
+
+The same command and the same code, asked of a stand-in that the command starts on the same machine. The
+stand-in answers every request the same way with made-up counts of what was used. No key is needed (one in the
+environment is not passed on), no model is asked, nothing is spent. It was run here: the instructions and
+requests the app really makes (165,000 to 203,000 bytes each) went through the client, the meter and the
+network of the machine; the answers were read and charged at the made-up counts; the recordings and the report
+were written; the key put in the environment for the purpose was in none of them. Its files are marked as a
+rehearsal and are not kept by the repository. Running it on the computer the real run will use shows, for
+nothing, that the run will start there.
+
+**In the app** (both are corrections to what the app shows a request cost; nothing else in it changed):
+
+- the quick model, asked with a prompt of over 100,000 tokens, is priced at its higher prices (the app asks it
+  for a few lines, so this has not arisen);
+- a request the service says it ran in the United States only is priced a tenth higher.
+
+**Tests.** `live/live.test.ts`: 27 (were 21), on a network that answers from a script: the two figures to the
+cent; the most the limits allow, charged in full, equal to the figure; everything in §36.5 not sent; the cost of
+a request by how it was served; a run on the hard figure noting, and a run on the estimate stopping, when the
+service counts more than the estimate allowed; the address the key goes to; the plan and the report in both
+forms. Unit tests 1,386 passed (6 new); the same-answers harness holds 519 recorded plays (the live runner's
+own tests changed, so theirs were recorded again; every other test's is as it was); browser tests 1,111 checks.
+
+### 36.10 The first run, as intended, and what is still to be done on the day
+
+Not started. The settings given: Claude Opus 5.5; the nine cases; $35 as the most that may be spent; no
+hand-over to another model; on the user's own computer. On that computer:
+
+1. `git pull`, then `npm install`.
+2. `node scripts/evaluate-live.mjs --rehearse` — the whole run against the stand-in. Nothing is spent.
+3. Read the prices on the provider's price list against the line the plan prints
+   (`node scripts/evaluate-live.mjs`): $4 in, $20 out, $0.20 read from cache for Claude Opus 5.5; written to
+   cache 1.25 times and twice the input price; and the quick model's $0.10 / $0.50 and $0.50 / $2.50. If any
+   differs, the run waits for the price in the code to be corrected.
+4. Best: make a key for the run in a workspace of its own with a monthly spend limit of $35 (§36.6).
+5. Put the key in the environment without it being kept in the shell's history
+   (`read -s ANTHROPIC_API_KEY; export ANTHROPIC_API_KEY`), and start:
+   `node scripts/evaluate-live.mjs --limit=35 --go`.
+6. The run writes `docs/evaluation/runs/<date>-claude-opus-5-5/`: a recording of each case, `report.md`, and
+   `spending.json`. None holds the key. Cases the limit did not reach are listed under "Not run", cases cut
+   short under "Cut short", apart from those judged.
+7. Delete the key.
+
+What is left for the user to decide: whether the first run sets aside the hard figure (proposed: at most about
+$23.38 really spent, six to nine cases) or the estimate (about $29.86, not guaranteed); and to say go.
